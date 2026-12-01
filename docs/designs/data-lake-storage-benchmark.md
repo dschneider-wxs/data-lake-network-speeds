@@ -11,9 +11,9 @@
 We need to choose one unified S3-compatible storage target for a ~20.1 TB data lake—20 TB of IMERG (Integrated Multi-satellitE Retrievals for GPM) and SatWeave machine-learning (ML) datasets currently stored on `marvin`, plus ~100 GB of weather forecast data on `altair`—growing at roughly 10 GB/day (~3.65 TB/year). Four compute servers will read and write this store across two network locations:
 
 *   `marvin`: on-prem GPU server (same office network as the on-prem NAS)
-*   `sylvester`: hosted GPU server on gthost (a bare-metal hosting provider)
-*   `altair`: hosted general compute server on gthost
-*   `l2`: hosted testbed server on gthost for public-facing applications and data
+*   `sylvester`: hosted GPU server on GTHost (a bare-metal hosting provider)
+*   `altair`: hosted general compute server on GTHost
+*   `l2`: hosted testbed server on GTHost for public-facing applications and data
 
 The data lake primarily uses Zarr/Icechunk for regular incremental writes, batch archive parallel writes, and local batch staging before ML training loops. GeoParquet (cloud-native columnar geospatial vector format), Mapbox Vector Tiles (MVT), and public data serving are future workloads under consideration.
 
@@ -27,10 +27,10 @@ This document designs a lightweight, reproducible, git-backed benchmark runner a
 
 ## The Problem
 
-Currently, the 20.1 TB dataset is split across `marvin` and `altair`, and compute is split between an office LAN and three gthost servers. Choosing a unified storage location by guesswork or by a single ad-hoc file copy carries four specific risks:
+Currently, the 20.1 TB dataset is split across `marvin` and `altair`, and compute is split between an office LAN and three GTHost servers. Choosing a unified storage location by guesswork or by a single ad-hoc file copy carries four specific risks:
 
 1.  **Icechunk commit incompatibility:** Icechunk relies on S3 conditional `PutObject` headers (`If-None-Match: *` and `If-Match: <etag>`) for atomic commits. If a self-hosted S3 gateway ignores or mishandles those headers, multi-writer Icechunk can corrupt metadata or fail silently regardless of raw throughput.
-2.  **Office-link saturation:** Moving terabytes between gthost compute servers and an on-prem NAS hits fixed office ISP upload limits and WAN latency, potentially degrading interactive office network traffic.
+2.  **Office-link saturation:** Moving terabytes between GTHost compute servers and an on-prem NAS hits fixed office ISP upload limits and WAN latency, potentially degrading interactive office network traffic.
 3.  **Confounded or misleading measurements:** A small transfer to a NAS can be served from NAS RAM cache rather than disk, zero-filled payloads can compress away, and end-to-end Zarr timings mix five separate bottlenecks (network path, S3 gateway overhead, NAS disk vs. RAM cache, client local disk, and client library settings).
 4.  **Hidden 3-year cost and capacity cliffs:** Cloudflare R2 has $0 egress, but 20.1 TB costs ~$302/month at the 20.1 TB baseline (+~$55/month per year) plus per-request Class A (write/list, $4.50/M) and Class B (read, $0.36/M) fees that scale with chunk count, along with a 1 write/sec per-key limit. A NAS requires ~40–50 TB of raw capacity upfront (20.1 TB baseline + 3-year growth + RAID parity + 20% headroom) plus separate backups, hosting/power, hardware replacement, and ongoing S3 gateway and TLS maintenance.
 
@@ -59,8 +59,8 @@ The proposed solution applies a fast offline paper filter for ISP limits and 3-y
 
 The following operational inputs remain unresolved and should be filled in before running benchmarks:
 
-*   **Question 1 (Paper-filter baselines):** What are the office ISP upload/download speeds and monthly caps, gthost port speeds and bandwidth caps, whether the hosted NAS sits in the same gthost datacenter as `sylvester`/`altair`/`l2`, and rough 3-year NAS hardware/hosting costs?
-*   **Question 2 (On-prem routing):** How will gthost hosts route to the on-prem NAS S3 endpoint (for example, WireGuard or Tailscale tunnel + TLS, or direct TLS reverse proxy)?
+*   **Question 1 (Paper-filter baselines):** What are the office ISP upload/download speeds and monthly caps, GTHost port speeds and bandwidth caps, whether the hosted NAS sits in the same GTHost datacenter as `sylvester`/`altair`/`l2`, and rough 3-year NAS hardware/hosting costs?
+*   **Question 2 (On-prem routing):** How will GTHost hosts route to the on-prem NAS S3 endpoint (for example, WireGuard or Tailscale tunnel + TLS, or direct TLS reverse proxy)?
 *   **Question 3 (Host matrix durations and payload caps):** What are the exact target durations and byte caps for the `full` profile (`marvin`, `altair`) versus the `light` profile (`sylvester`, `l2`)?
 *   **Question 4 (Hard decision criteria):** What are the pre-agreed thresholds for disqualifying a target (office-link RTT ceiling, 3-year budget cap, and primary workload priority)?
 
@@ -80,7 +80,7 @@ The following operational inputs remain unresolved and should be filled in befor
 
 ### CUJ 3: Office-Link Saturation Safety Probe
 
-*   **Given**: A gthost host is transferring data to/from the on-prem NAS (or `marvin` is transferring to/from a remote target) during a maintenance window, and an operator is watching office-side external RTT (`ping`/`mtr` from `marvin` or an office workstation).
+*   **Given**: A GTHost host is transferring data to/from the on-prem NAS (or `marvin` is transferring to/from a remote target) during a maintenance window, and an operator is watching office-side external RTT (`ping`/`mtr` from `marvin` or an office workstation).
 *   **When**: The operator steps transfer rate/concurrency caps (`iperf3 -b`, MinIO `warp --concurrent`) upward across maintenance-window runs (for example, 25%, 50%, 75% of office ISP capacity).
 *   **Then**: If office-side external RTT or packet loss exceeds the configured threshold (provisional default `+20 ms` over baseline, pending Open Question 4), the operator halts the transfer (`Ctrl+C`, triggering cleanup), records the observed RTT delta and highest safe throughput ceiling in the run summary (`--office-rtt-note` / `--safe-rate-mbps`), and leaves office connectivity usable.
 
@@ -99,7 +99,7 @@ The benchmark harness is a thin Python orchestration wrapper around off-the-shel
 | Target ID | Storage Backend | S3 Gateway | Network Location | SFTP Pathway Test |
 | :--- | :--- | :--- | :--- | :--- |
 | `onprem-nas-seaweedfs` | On-prem NAS | SeaweedFS (version pinned) | Office LAN | Yes if SSH reachable (1 upload + download per host) |
-| `hosted-nas-seaweedfs` | Hosted NAS | SeaweedFS (version pinned) | Hosted / gthost | Yes if SSH reachable (1 upload + download per host) |
+| `hosted-nas-seaweedfs` | Hosted NAS | SeaweedFS (version pinned) | Hosted / GTHost | Yes if SSH reachable (1 upload + download per host) |
 | `cloudflare-r2` | Cloudflare R2 | Managed S3 API | Cloudflare Edge | No (S3 API only) |
 
 One compute host (`marvin`, `altair`, `sylvester`, or `l2`) runs at a time during a coordinated maintenance window. Detailed runs (`full` profile) center on `marvin` (office-side baseline) and `altair` (hosted baseline), while `sylvester` and `l2` run a shorter `light` profile to verify whether their network paths match `altair` before expanding tests.
@@ -108,7 +108,7 @@ One compute host (`marvin`, `altair`, `sylvester`, or `l2`) runs at a time durin
 Compute Hosts (one active per maintenance window)
 +----------+  +----------+  +-----------+  +------+
 |  marvin  |  |  altair  |  | sylvester |  |  l2  |
-| (office) |  | (gthost) |  |  (gthost) |  |(gt.) |
+| (office) |  | (GTHost) |  |  (GTHost) |  |(gt.) |
 +----+-----+  +----+-----+  +-----+-----+  +--+---+
      |             |              |           |
      +-------------+------+-------+-----------+
@@ -159,7 +159,7 @@ Provisioning and operating SeaweedFS and the target buckets are manual operator 
 
 *   **On-prem NAS & Hosted NAS (SeaweedFS):**
     *   Deploy and start the SeaweedFS S3 gateway on each NAS and record its exact version string (and optional `nas_ram_gb`) for `config/targets.yaml`.
-    *   Configure TLS and network reachability (including the tunnel or reverse proxy path from gthost hosts to the on-prem NAS).
+    *   Configure TLS and network reachability (including the tunnel or reverse proxy path from GTHost hosts to the on-prem NAS).
     *   Create a dedicated benchmark bucket (isolated from production data and the production 20 TB IMERG/SatWeave dataset), apply a hard NAS filesystem quota, verify whether the deployed SeaweedFS version supports 24–48 hour lifecycle expiration and `AbortIncompleteMultipartUpload`, and generate least-privilege S3 access/secret keys for that bucket only.
     *   If SSH/SFTP is reachable on the pathway, create a dedicated temporary SFTP directory with per-target least-privilege SSH/SFTP credentials for the Tier 0 SFTP baseline, and optionally start `iperf3 -s` during the maintenance window.
 *   **Cloudflare R2:**
@@ -175,7 +175,7 @@ Before provisioning gateways or running live tests, `bench-report --paper-filter
 *   Computes 3-year usable storage growth: 20.1 TB baseline + 10 GB/day (~3.65 TB/year) = ~31.05 TB usable at Year 3, plus a configurable Icechunk snapshot-retention overhead factor (default 10%).
 *   Computes required raw NAS capacity upfront: `raw_tb = usable_tb_with_snapshots * raid_multiplier / (1 - headroom_fraction)` (at least 20% free-space headroom, ~40–50 TB raw) alongside separate backup storage, hosting/power, hardware replacement, and gateway/TLS maintenance overhead.
 *   Computes Cloudflare R2 3-year storage cost by summing monthly capacity across 36 months at $0.015/GB-month (starting at ~$302/month at the 20.1 TB baseline and growing by ~$55/month per year), adds analytical Class A (write/list, $4.50/M) and Class B (read, $0.36/M) request costs derived from empirical chunk sizes and commit/read cadences, and flags R2's 1 write/sec per-key limit.
-*   Checks office ISP upload/download caps and gthost port limits against expected daily ingestion (10 GB/day) and batch staging sizes.
+*   Checks office ISP upload/download caps and GTHost port limits against expected daily ingestion (10 GB/day) and batch staging sizes.
 
 ### Stage 1: Icechunk Conformance Preflight (Hard Pass/Fail Gate)
 
@@ -212,7 +212,7 @@ Each tier isolates a different layer of the stack so network, S3 gateway, NAS ca
 
 ### Office-Link Saturation Monitoring (CUJ 3)
 
-Automated in-runner probing from a gthost compute host to a public resolver would traverse only gthost's uplink and miss the office ISP link entirely. Instead, whenever a test crosses the office ISP link (`crosses_office_link: true` for `marvin` <-> remote target or gthost <-> `onprem-nas-seaweedfs`):
+Automated in-runner probing from a GTHost compute host to a public resolver would traverse only GTHost's uplink and miss the office ISP link entirely. Instead, whenever a test crosses the office ISP link (`crosses_office_link: true` for `marvin` <-> remote target or GTHost <-> `onprem-nas-seaweedfs`):
 
 *   An operator monitors office-side external RTT and packet loss in a second terminal on `marvin` (or an office workstation) using `ping` or `mtr` while running stepped transfer rates (`iperf3 -b`, MinIO `warp --concurrent`, and bounded `max_concurrent_requests` in Tier 2).
 *   If external RTT exceeds `baseline + max_rtt_delta_ms` (provisional default `+20 ms`, pending Open Question 4) or packet loss spikes, the operator interrupts the run (`Ctrl+C`, triggering `CleanupRegistry`) and records the observed peak RTT and highest safe throughput ceiling in the run JSON via `--office-rtt-note` / `--safe-rate-mbps`.
@@ -249,12 +249,12 @@ Automated in-runner probing from a gthost compute host to a public resolver woul
 
 *   **Pros**: Eliminates cross-WAN latency between compute and storage; mature S3 conditional-PUT support and managed durability without operating a NAS or S3 gateway.
 *   **Cons**: Requires migrating or replicating GPU and general compute workloads onto cloud instances, raising recurring compute and storage costs well above existing hardware.
-*   **Reason for Rejection**: Recurring cloud GPU and storage costs significantly exceed operating existing on-prem (`marvin`) and gthost (`altair`, `sylvester`, `l2`) servers.
+*   **Reason for Rejection**: Recurring cloud GPU and storage costs significantly exceed operating existing on-prem (`marvin`) and GTHost (`altair`, `sylvester`, `l2`) servers.
 
 ### Alternative B: Direct NFS/SMB Mount of NAS from All Four Compute Servers
 
 *   **Pros**: Avoids operating an S3 gateway layer (SeaweedFS) on the NAS and uses standard POSIX file semantics.
-*   **Cons**: Poor fit for parallel Icechunk writes and cross-WAN access across the office/gthost split; exposes different storage APIs between NAS candidates and Cloudflare R2.
+*   **Cons**: Poor fit for parallel Icechunk writes and cross-WAN access across the office/GTHost split; exposes different storage APIs between NAS candidates and Cloudflare R2.
 *   **Reason for Rejection**: POSIX mounts degrade over WAN and prevent comparing NAS candidates and Cloudflare R2 through a uniform S3 API.
 
 ### Alternative C: Streaming ML Training Mini-Batches Directly from the Data Lake
@@ -372,7 +372,7 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
     *   `dataset`: `baseline_tb: 20.1`, `daily_growth_gb: 10.0`, `horizon_years: 3`, `snapshot_retention_overhead_pct: 10.0`, `empirical_chunk_mb: 8.0`, `empirical_compression_ratio: 1.0`, `monthly_ml_staging_reads_tb: 2.0`, `daily_commits: 4`.
     *   `r2`: `storage_usd_per_gb_month: 0.015`, `class_a_usd_per_million: 4.50`, `class_b_usd_per_million: 0.36`, `max_writes_per_sec_per_key: 1`.
     *   `nas_onprem` & `nas_hosted`: `raid_multiplier: 1.33`, `min_free_headroom_fraction: 0.20`, `hardware_3yr_usd: 0.0`, `hosting_power_monthly_usd: 0.0`, `backup_monthly_usd: 0.0`, `ops_monthly_usd: 0.0` (placeholders to fill in Stage 0).
-    *   `network_caps`: `office_upload_mbps: null`, `office_download_mbps: null`, `gthost_port_mbps: null`.
+    *   `network_caps`: `office_upload_mbps: null`, `office_download_mbps: null`, `GTHost_port_mbps: null`.
     *   `decision_gates`: `max_office_rtt_delta_ms: 20.0`, `max_3yr_total_usd: null`.
 
 #### 5. `bench/__init__.py` (Create)
