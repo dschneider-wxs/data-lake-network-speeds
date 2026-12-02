@@ -1,0 +1,35 @@
+{
+  "provenance": {
+    "run_id": "20261202T230759Z_3621e7",
+    "started_at_utc": "2026-12-02T23:07:59Z",
+    "ended_at_utc": "2026-12-02T23:08:06Z",
+    "host": "altair",
+    "target_id": "cloudflare-r2",
+    "gateway_name": "cloudflare-r2",
+    "gateway_version": "managed",
+    "git_sha": "4e882c5",
+    "git_dirty": false,
+    "tool_versions": {
+      "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+      "warp": "warp version v1.8.2 - d9f7173",
+      "ssh": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.20, OpenSSL 3.0.13 30 Jan 2024",
+      "python": "3.14.4",
+      "icechunk": "2.4.1",
+      "zarr": "3.4.2"
+    },
+    "office_rtt_note": null,
+    "safe_rate_mbps": null
+  },
+  "conformance": {
+    "passed": true,
+    "if_none_match": true,
+    "if_match": true,
+    "byte_range": true,
+    "multipart_etag": true,
+    "icechunk_conflict": true,
+    "errors": []
+  },
+  "tier0": null,
+  "tier1": null,
+  "tier2": null
+}
