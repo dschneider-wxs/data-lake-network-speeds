@@ -269,6 +269,49 @@ def test_parse_warp_json_extracts_throughput_and_latencies() -> None:
     assert total_metrics.p95_ms == pytest.approx(8.2)
     assert total_metrics.p99_ms == pytest.approx(12.4)
 
+    # Mixed workload with multi_sized_requests in total falls back to weighted by_op_type
+    mixed_warp = {
+        "v": 2,
+        "total": {
+            "throughput": {"measure_duration_millis": 1000, "bytes": 50_000_000.0, "ops": 100},
+            "requests_by_client": {"c1": [{"multi_sized_requests": {"requests": 100}}]},
+        },
+        "by_op_type": {
+            "GET": {
+                "requests_by_client": {
+                    "c1": [
+                        {
+                            "single_sized_requests": {
+                                "requests": 75,
+                                "dur_median_millis": 10.0,
+                                "dur_90_millis": 20.0,
+                                "dur_99_millis": 30.0,
+                            }
+                        }
+                    ]
+                }
+            },
+            "PUT": {
+                "requests_by_client": {
+                    "c1": [
+                        {
+                            "single_sized_requests": {
+                                "requests": 25,
+                                "dur_median_millis": 50.0,
+                                "dur_90_millis": 60.0,
+                                "dur_99_millis": 70.0,
+                            }
+                        }
+                    ]
+                }
+            },
+        },
+    }
+    mixed_metrics = parse_warp_json(mixed_warp)
+    assert mixed_metrics.p50_ms == pytest.approx(20.0)
+    assert mixed_metrics.p95_ms == pytest.approx(30.0)
+    assert mixed_metrics.p99_ms == pytest.approx(40.0)
+
 
 def test_report_deduplicates_latest_run_and_flags_cache_mismatch(tmp_path: Path) -> None:
     import json

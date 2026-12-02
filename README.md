@@ -117,6 +117,26 @@ git commit -m "Add benchmark run for <host> -> <target>"
 git push
 ```
 
+## Interpreting Report Metrics
+
+`bench-report` separates the stack into layers so you can tell whether a bottleneck is the network path (Tier 0), the S3 gateway / storage backend (Tier 1), or Icechunk/Zarr + client local disk (Tier 2):
+
+| Section / Metric | Unit | What It Measures | How to Interpret |
+| :--- | :--- | :--- | :--- |
+| **Stage 1 Conformance** | `PASS` / `FAIL` | `If-None-Match: *`, `If-Match: <etag>`, byte-range `206`, `5 MiB + 1 KiB` multipart ETag + SHA-256, and concurrent `icechunk.ConflictError` | Hard technical gate. Any `FAIL` means the target is unsafe for concurrent Icechunk writes. |
+| **T0 `iperf3` Up/Down** | Mbps | Raw TCP wire ceiling over the network/WireGuard path | Upper bound on network throughput. Large drop from T0 to T1 points to S3 gateway or disk overhead rather than the link. |
+| **T0 RTT p50 / p95** | ms | Round-trip latency (`icmp` ping or `tcp` connect fallback) | High RTT disproportionately slows small metadata/commit calls (`32 KiB`, Icechunk commits) compared to bulk chunk transfers. |
+| **T0 SFTP Up/Down** | Mbps | Single-stream SSH-encrypted file copy (`256 MiB` random file) | Non-S3 reference on reachable NAS paths (not an upper bound for parallel S3). `skipped` on R2 or when SFTP env vars are unset. |
+| **T1 `8MiB` Put/Get** | MB/s | Raw S3 throughput for Zarr chunk-sized objects (`warp`, reads into RAM) | Isolates S3 gateway + storage throughput from client local disk. Compare `Get` against `Cache State` — `warm` NAS reads can reflect RAM page cache rather than disk. |
+| **T1 `32KiB` p95 Put/Get** | ms | 95th-percentile latency for Icechunk manifest/snapshot-sized objects | Lower is better for metadata-heavy workloads and frequent commits; over WAN this tracks `RTT + gateway overhead`. |
+| **T2 Async / Fork-Merge / Stage** | MB/s | Icechunk/Zarr single-session parallel write (`512 MiB`), 4-worker `fork`/`merge` archive write (`512 MiB`), and local ML batch staging (`512 MiB` read to local NVMe) | Real end-to-end workload speeds. Comparing **Stage** against **T1 `8MiB` Get** shows whether client local disk or Icechunk/Zarr overhead is the bottleneck. |
+| **T2 Commit p95** | ms | 95th-percentile Icechunk snapshot commit latency (paced at `1.2s` to avoid R2's 1 write/sec per-key limit) | Measures snapshot/manifest commit overhead independently of bulk data movement. |
+| **Cache State** | `warm` / `cold` / `unknown` | Whether reads occurred immediately after writes in the same run (`warm`) or under unknown/cold cache conditions | Avoid comparing a `warm` RAM-cached NAS read directly against a `cold`/`unknown` target; `bench-report` emits a warning when mismatched states appear. |
+| **Office-Link Safe Rate & RTT Note** | Mbps / text | Operator-recorded highest transfer rate that kept office external RTT acceptable | Quantifies how fast cross-office transfers can run without degrading office internet responsiveness. |
+| **Stage 0 Required Upfront Raw TB** | TB (decimal) | Year-3 usable capacity (baseline + daily growth + snapshot overhead) scaled by RAID parity and free-space headroom | Upfront raw NAS capacity needed without running out of space over the horizon; flags shortfalls against `current_raw_tb`. |
+| **Stage 0 3-Year Total TCO** | USD | 36-month R2 storage + analytical Class A/B request fees vs. NAS hardware + hosting/power + backup + ops | Side-by-side 3-year cost comparison (fill placeholder `$0` NAS quotes in `config/costs.yaml` for a full comparison). |
+| **Stage 0 Network Transfer Feasibility** | min / hr | Wire-speed lower bounds for daily growth and monthly ML staging at each link's nominal port speed | Best-case transfer times at 100% link utilization; scale by observed T2 throughput for realistic transfer durations. |
+
 ## Emergency Cleanup (`SIGKILL` Recovery)
 
 If a run is killed abruptly (`SIGKILL`/OOM) before its cleanup trap runs, purge leftover objects under `bench/` manually (replace endpoint/bucket/env vars for your target):

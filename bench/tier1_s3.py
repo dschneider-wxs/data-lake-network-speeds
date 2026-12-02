@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -41,40 +42,53 @@ def decompress_zst_bytes(raw_zst: bytes) -> bytes:
         return bytes(Zstd().decode(raw_zst))
 
 
-def _extract_latency_ms(section: dict[str, Any]) -> tuple[float, float, float]:
-    """Extract (p50_ms, p95_ms, p99_ms) from a warp v2 analysis section.
-
-    Note: warp v1.8.2 aggregated JSON reports dur_median_millis, dur_90_millis, and
-    dur_99_millis (without dur_95_millis). When dur_95_millis is absent, p95_ms falls
-    back to dur_90_millis.
-    """
+def _extract_section_latency_samples(
+    section: dict[str, Any],
+) -> list[tuple[int, float, float, float]]:
+    """Return list of (weight, p50_ms, p95_ms, p99_ms) tuples from single_sized_requests."""
     req_by_client = section.get("requests_by_client") or {}
-    p50s: list[float] = []
-    p95s: list[float] = []
-    p99s: list[float] = []
+    samples: list[tuple[int, float, float, float]] = []
 
     for entries in req_by_client.values():
         if not isinstance(entries, list):
             continue
         for entry in entries:
             ssr = entry.get("single_sized_requests") or {}
-            if not ssr:
+            if not ssr or "dur_median_millis" not in ssr:
                 continue
-            if "dur_median_millis" in ssr:
-                p50s.append(float(ssr["dur_median_millis"]))
-            if "dur_95_millis" in ssr:
-                p95s.append(float(ssr["dur_95_millis"]))
-            elif "dur_90_millis" in ssr:
-                p95s.append(float(ssr["dur_90_millis"]))
-            if "dur_99_millis" in ssr:
-                p99s.append(float(ssr["dur_99_millis"]))
+            weight = max(1, int(ssr.get("requests") or 1))
+            p50 = float(ssr["dur_median_millis"])
+            p95 = float(ssr.get("dur_95_millis", ssr.get("dur_90_millis", p50)))
+            p99 = float(ssr.get("dur_99_millis", p95))
+            samples.append((weight, p50, p95, p99))
+    return samples
 
-    if not p50s:
+
+def _extract_latency_ms(
+    section: dict[str, Any], data: dict[str, Any] | None = None
+) -> tuple[float, float, float]:
+    """Extract (p50_ms, p95_ms, p99_ms) from a warp v2 analysis section.
+
+    Note: warp v1.8.2 aggregated JSON reports dur_median_millis, dur_90_millis, and
+    dur_99_millis (without dur_95_millis). When dur_95_millis is absent, p95_ms falls
+    back to dur_90_millis. For `warp mixed`, `total` uses `multi_sized_requests` without
+    `single_sized_requests`, so we aggregate request-weighted durations across `by_op_type`.
+    """
+    samples = _extract_section_latency_samples(section)
+    if not samples and data is not None:
+        by_op = data.get("by_op_type") or {}
+        if isinstance(by_op, dict):
+            for op_section in by_op.values():
+                if isinstance(op_section, dict):
+                    samples.extend(_extract_section_latency_samples(op_section))
+
+    if not samples:
         return 0.0, 0.0, 0.0
+    total_w = sum(w for w, _, _, _ in samples)
     return (
-        sum(p50s) / len(p50s),
-        sum(p95s) / len(p95s) if p95s else 0.0,
-        sum(p99s) / len(p99s) if p99s else 0.0,
+        sum(w * p50 for w, p50, _, _ in samples) / total_w,
+        sum(w * p95 for w, _, p95, _ in samples) / total_w,
+        sum(w * p99 for w, _, _, p99 in samples) / total_w,
     )
 
 
@@ -102,7 +116,7 @@ def parse_warp_json(data: dict[str, Any], *, op_name: str | None = None) -> Warp
         mbps = float(segmented.get("median_bps") or 0.0) / 1_000_000.0
         ops_per_sec = float(segmented.get("median_ops") or 0.0)
 
-    p50_ms, p95_ms, p99_ms = _extract_latency_ms(section)
+    p50_ms, p95_ms, p99_ms = _extract_latency_ms(section, data=data)
     return WarpOpMetrics(
         mbps=mbps,
         ops_per_sec=ops_per_sec,
@@ -209,11 +223,14 @@ def run_tier1(
     cleanup.register_s3_prefix(s3_client, target_cfg.bucket, f"{tier1_prefix}/")
 
     raw_dir = Path("results/raw") / run_id
-    per_op_timeout = max(60.0, timeout_s / 6.0)
+    tier1_deadline = time.monotonic() + timeout_s
 
     def _run_profile(profile_name: str, obj_size: str, objects: int) -> WarpProfileMetrics:
         metrics: dict[str, WarpOpMetrics] = {}
         for op in ("put", "get", "mixed"):
+            remaining = tier1_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Tier 1 exceeded time budget before {profile_name}_{op}.")
             metrics[op] = _run_warp_op(
                 target_cfg=target_cfg,
                 op=op,
@@ -226,7 +243,7 @@ def run_tier1(
                 bench_name=f"warp_{profile_name}_{op}",
                 access_key=access_key,
                 secret_key=secret_key,
-                timeout_s=per_op_timeout,
+                timeout_s=remaining,
             )
         return WarpProfileMetrics(put=metrics["put"], get=metrics["get"], mixed=metrics["mixed"])
 
