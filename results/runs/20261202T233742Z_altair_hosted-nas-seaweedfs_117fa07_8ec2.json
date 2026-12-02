@@ -1,0 +1,116 @@
+{
+  "provenance": {
+    "run_id": "20261202T233742Z_1bc7c3",
+    "started_at_utc": "2026-12-02T23:37:42Z",
+    "ended_at_utc": "2026-12-02T23:43:23Z",
+    "host": "altair",
+    "target_id": "hosted-nas-seaweedfs",
+    "gateway_name": "seaweedfs",
+    "gateway_version": "4.56",
+    "git_sha": "117fa07",
+    "git_dirty": true,
+    "tool_versions": {
+      "iperf3": "iperf 3.16 (cJSON 1.7.15)",
+      "warp": "warp version v1.8.2 - d9f7173",
+      "ssh": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.20, OpenSSL 3.0.13 30 Jan 2024",
+      "python": "3.14.4",
+      "icechunk": "2.4.1",
+      "zarr": "3.4.2"
+    },
+    "office_rtt_note": null,
+    "safe_rate_mbps": null
+  },
+  "conformance": {
+    "passed": true,
+    "if_none_match": true,
+    "if_match": true,
+    "byte_range": true,
+    "multipart_etag": true,
+    "icechunk_conflict": true,
+    "errors": []
+  },
+  "tier0": {
+    "iperf3_upload_mbps": 92748.25244493697,
+    "iperf3_download_mbps": 98335.1580065606,
+    "rtt_probe_method": "icmp",
+    "rtt_p50_ms": 0.04,
+    "rtt_p95_ms": 0.0741,
+    "packet_loss_pct": 0.0,
+    "sftp_status": "skipped",
+    "sftp_upload_mbps": null,
+    "sftp_download_mbps": null,
+    "sftp_file_bytes": null
+  },
+  "tier1": {
+    "chunk": {
+      "put": {
+        "mbps": 689.1507699043093,
+        "ops_per_sec": 82.0,
+        "p50_ms": 192.0088658268999,
+        "p95_ms": 225.48504159589868,
+        "p99_ms": 267.8280598486128,
+        "latency_source": "estimated"
+      },
+      "get": {
+        "mbps": 7793.186207781929,
+        "ops_per_sec": 929.1764705882352,
+        "p50_ms": 17.453213837474852,
+        "p95_ms": 20.154393911641566,
+        "p99_ms": 23.360734703985646,
+        "latency_source": "estimated"
+      },
+      "mixed": {
+        "mbps": 2035.7853524538323,
+        "ops_per_sec": 404.6470588235294,
+        "p50_ms": 38.08265920621331,
+        "p95_ms": 48.8327937898728,
+        "p99_ms": 65.3772592021771,
+        "latency_source": "estimated"
+      }
+    },
+    "metadata": {
+      "put": {
+        "mbps": 87.40637830162122,
+        "ops_per_sec": 2667.3529411764707,
+        "p50_ms": 5.67019715233192,
+        "p95_ms": 6.882768934017262,
+        "p99_ms": 14.705044968693219,
+        "latency_source": "estimated"
+      },
+      "get": {
+        "mbps": 198.95938223341813,
+        "ops_per_sec": 6071.705882352941,
+        "p50_ms": 2.5294948892976725,
+        "p95_ms": 3.0302312550783346,
+        "p99_ms": 5.666648518564755,
+        "latency_source": "estimated"
+      },
+      "mixed": {
+        "mbps": 110.5879167144367,
+        "ops_per_sec": 5624.64705882353,
+        "p50_ms": 2.7071612025679137,
+        "p95_ms": 3.2540036986282974,
+        "p99_ms": 6.220709456789571,
+        "latency_source": "estimated"
+      }
+    },
+    "cache_state": "warm",
+    "cache_evidence": "read immediately after write in same run (warp get/mixed setup)"
+  },
+  "tier2": {
+    "zarr_async_concurrency": 128,
+    "icechunk_max_concurrent_requests": 256,
+    "fork_merge_workers": 8,
+    "incremental_write_mbps": 150.61746514249955,
+    "async_parallel_write_mbps": 466.9257074735437,
+    "fork_merge_write_mbps": 630.1050709174044,
+    "fork_merge_commit_latency_ms": 20.029984414577484,
+    "commit_latency_p95_ms": 29.487198311835527,
+    "metadata_commits_per_sec": 0.9223963021495215,
+    "metadata_commit_interval_s": 1.2,
+    "local_stage_mbps": 679.5920958643147,
+    "post_hoc_object_count": 443,
+    "cache_state": "warm",
+    "cache_evidence": "read immediately after write in same run (local ML batch staging)"
+  }
+}
