@@ -1,0 +1,56 @@
+# 3-year capacity and total cost of ownership (TCO) inputs.
+# All storage units are standardized decimal TB/GB/MB (1 TB = 1000 GB, 1 GB = 1000 MB).
+
+dataset:
+  baseline_tb: 20.1
+  daily_growth_gb: 30.0
+  horizon_years: 3
+  snapshot_retention_overhead_pct: 10.0
+  empirical_chunk_mb: 8.0
+  empirical_compression_ratio: 1.0
+  monthly_ml_staging_reads_tb: 2.0
+  daily_commits: 4
+
+r2:
+  storage_usd_per_gb_month: 0.015
+  class_a_usd_per_million: 4.50
+  class_b_usd_per_million: 0.36
+  max_writes_per_sec_per_key: 1
+
+nas_onprem:
+  raid_multiplier: 1.33
+  min_free_headroom_fraction: 0.20
+  current_raw_tb: null
+  # Placeholder defaults to fill in as hardware/backup/ops quotes arrive.
+  hardware_3yr_usd: 0.0
+  hosting_power_monthly_usd: 0.0
+  backup_monthly_usd: 0.0
+  ops_monthly_usd: 0.0
+
+nas_hosted:
+  raid_multiplier: 1.33
+  min_free_headroom_fraction: 0.20
+  # Current altair attached NAS (2 x 7.8 TB raw, included in altair's $350/mo);
+  # insufficient for 20.1 TB baseline + 3-year growth without a drive upgrade or custom build.
+  current_raw_tb: 15.6
+  # Placeholder defaults to fill in as GTHost custom-build / drive-upgrade quotes arrive.
+  hardware_3yr_usd: 0.0
+  hosting_power_monthly_usd: 0.0
+  backup_monthly_usd: 0.0
+  ops_monthly_usd: 0.0
+
+network_caps:
+  office_nominal_mbps: 1000
+  office_upload_mbps: 900
+  office_download_mbps: 900
+  office_monthly_cap_tb: null
+  host_ports_mbps:
+    altair: 2000
+    l2: 500
+    sylvester: null
+
+# Context only; excluded from incremental storage TCO.
+existing_compute_reference:
+  altair_monthly_usd: 350
+  l2_monthly_usd: 200
+  sylvester_monthly_usd: null

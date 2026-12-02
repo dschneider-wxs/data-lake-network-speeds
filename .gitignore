@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Benchmark credentials, raw tool traces, and local staging scratch
+.env.*
+!.env.example
+results/raw/
+results/scratch/
+

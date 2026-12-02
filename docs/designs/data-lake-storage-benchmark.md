@@ -10,10 +10,10 @@
 
 We need to choose one unified S3-compatible storage target for a ~20.1 TB data lake—20 TB of IMERG (Integrated Multi-satellitE Retrievals for GPM) and SatWeave machine-learning (ML) datasets currently stored on `marvin`, plus ~100 GB of weather forecast data on `altair`—growing at roughly 10 GB/day (~3.65 TB/year). Four compute servers will read and write this store across two network locations:
 
-*   `marvin`: on-prem GPU server (same office network as the on-prem NAS)
-*   `sylvester`: hosted GPU server on GTHost (a bare-metal hosting provider)
-*   `altair`: hosted general compute server on GTHost
-*   `l2`: hosted testbed server on GTHost for public-facing applications and data
+*   `marvin`: on-prem GPU server (same office network as the on-prem NAS; office ISP is symmetrical 1 Gbps, ~900/900 Mbps measured over Ethernet, no known data caps)
+*   `sylvester`: hosted GPU server on Bluehost (network speed and cost TBD)
+*   `altair`: hosted general compute server on GTHost ($350/month, 2 Gbit/s unmetered), with the hosted NAS attached directly (currently 2 × 7.8 TB drives included in `altair`'s monthly cost)
+*   `l2`: hosted testbed server on GTHost for public-facing applications and data ($200/month, 500 Mbit/s unmetered)
 
 The data lake primarily uses Zarr/Icechunk for regular incremental writes, batch archive parallel writes, and local batch staging before ML training loops. GeoParquet (cloud-native columnar geospatial vector format), Mapbox Vector Tiles (MVT), and public data serving are future workloads under consideration.
 
@@ -27,7 +27,7 @@ This document designs a lightweight, reproducible, git-backed benchmark runner a
 
 ## The Problem
 
-Currently, the 20.1 TB dataset is split across `marvin` and `altair`, and compute is split between an office LAN and three GTHost servers. Choosing a unified storage location by guesswork or by a single ad-hoc file copy carries four specific risks:
+Currently, the 20.1 TB dataset is split across `marvin` and `altair`, and compute is split across an office LAN (`marvin`), two GTHost servers (`altair`, `l2`), and one Bluehost server (`sylvester`). Choosing a unified storage location by guesswork or by a single ad-hoc file copy carries four specific risks:
 
 1.  **Icechunk commit incompatibility:** Icechunk relies on S3 conditional `PutObject` headers (`If-None-Match: *` and `If-Match: <etag>`) for atomic commits. If a self-hosted S3 gateway ignores or mishandles those headers, multi-writer Icechunk can corrupt metadata or fail silently regardless of raw throughput.
 2.  **Office-link saturation:** Moving terabytes between GTHost compute servers and an on-prem NAS hits fixed office ISP upload limits and WAN latency, potentially degrading interactive office network traffic.
@@ -42,7 +42,7 @@ The proposed solution applies a fast offline paper filter for ISP limits and 3-y
 *   **Measure layered performance without confounding variables:** Separate network wire ceiling, raw S3 primitives, and Zarr/Icechunk plus local ML batch staging across `marvin`, `altair`, `sylvester`, and `l2`, while explicitly recording cache state (`warm`, `cold`, or `unknown`) with supporting evidence.
 *   **Quantify office-link impact safely:** Measure cross-WAN throughput using stepped rate/concurrency caps paired with office-side RTT/packet-loss monitoring (`ping`/`mtr`) so transfers stop before office connectivity degrades past a configured ceiling.
 *   **Model 3-year storage capacity and total cost:** Combine offline-sampled dataset chunk sizes and compression ratios with analytical S3 Class A/B request scaling (spot-checked against post-hoc object counts) and 20.1 TB baseline + 10 GB/day growth to compare R2 against on-prem and hosted NAS (raw capacity, RAID headroom, backups, hosting, and ops overhead).
-*   **Keep results reproducible, compact, and secret-free in git:** Store immutable per-run JSON summaries with provenance metadata (git SHA, dirty check, tool and gateway versions, cache state, time window) while excluding raw traces and credentials from git tracking, and generate a repeatable comparison report against pre-agreed decision criteria.
+*   **Keep results reproducible, compact, and secret-free in git:** Store immutable per-run JSON summaries with provenance metadata (git SHA, dirty check, tool and gateway versions, cache state, time window) while excluding raw traces and credentials from git tracking, and generate a repeatable side-by-side comparison report.
 *   **Protect live systems and existing data:** Isolate all benchmark traffic from the production 20 TB IMERG/SatWeave dataset and live workloads using dedicated benchmark buckets, least-privilege keys, NAS quotas, upfront duration/byte caps, best-effort trap-based cleanup (including aborting incomplete multipart uploads), and 24–48 hour bucket lifecycle expiration.
 
 ## Non-Goals
@@ -57,12 +57,10 @@ The proposed solution applies a fast offline paper filter for ISP limits and 3-y
 
 ## Open Questions
 
-The following operational inputs remain unresolved and should be filled in before running benchmarks:
+The following operational inputs remain unresolved and should be filled in as available (there are no pre-agreed hard thresholds for disqualifying a target; Stage 1 Icechunk conformance is the only technical pass/fail gate, and the report presents side-by-side tradeoffs for team decision-making):
 
-*   **Question 1 (Paper-filter baselines):** What are the office ISP upload/download speeds and monthly caps, GTHost port speeds and bandwidth caps, whether the hosted NAS sits in the same GTHost datacenter as `sylvester`/`altair`/`l2`, and rough 3-year NAS hardware/hosting costs?
-*   **Question 2 (On-prem routing):** How will GTHost hosts route to the on-prem NAS S3 endpoint (for example, WireGuard or Tailscale tunnel + TLS, or direct TLS reverse proxy)?
-*   **Question 3 (Host matrix durations and payload caps):** What are the exact target durations and byte caps for the `full` profile (`marvin`, `altair`) versus the `light` profile (`sylvester`, `l2`)?
-*   **Question 4 (Hard decision criteria):** What are the pre-agreed thresholds for disqualifying a target (office-link RTT ceiling, 3-year budget cap, and primary workload priority)?
+*   **Question 1 (Remaining cost & hardware baselines):** `altair`'s attached NAS (2 × 7.8 TB drives, 15.6 TB raw, included in `altair`'s $350/month) is sufficient for benchmarking the hosted-NAS pathway, but smaller than the 20.1 TB baseline dataset. Remaining unknowns: `sylvester`'s Bluehost network speed/cost, GTHost custom-build / drive-upgrade pricing for >=40–50 TB raw on `altair` (or a dedicated GTHost storage server), and rough 3-year on-prem NAS hardware/backup costs.
+*   **Question 2 (Remaining WireGuard / SeaweedFS provisioning):** WireGuard (`wg-s3`) and SeaweedFS (`chrislusf/seaweedfs:4.56`, `/mnt/b/dominik/seaweedfs`, endpoint `http://10.100.0.2:8333`) are live on `altair` with confirmed connectivity from `marvin`, `sylvester`, and `l2` (documented in [setup-seaweedfs-wireguard.md](../../setup-seaweedfs-wireguard.md)). Remaining setup: standing up the on-prem NAS SeaweedFS endpoint over WireGuard.
 
 ## Critical User Journeys (CUJs)
 
@@ -75,20 +73,20 @@ The following operational inputs remain unresolved and should be filled in befor
 ### CUJ 2: Safe Layered Benchmark Run from a Compute Host
 
 *   **Given**: The candidate target passed CUJ 1, a coordinated maintenance window is active, and no other compute host is running benchmarks against that target.
-*   **When**: The operator runs the host's assigned benchmark profile (`full` or `light`) against the target.
+*   **When**: The operator runs the uniform benchmark suite against the target.
 *   **Then**: The runner executes Tier 0 (wire ceiling, RTT, and 1 SFTP baseline test per reachable NAS pathway), Tier 1 (raw S3 primitives via MinIO `warp`), and Tier 2 (Zarr/Icechunk writes/reads and local ML batch staging) within upfront payload/duration caps; tags `cache_state` (`warm`, `cold`, or `unknown`) with evidence; performs best-effort cleanup of temporary objects, SFTP files, and incomplete multipart uploads on exit or interrupt; and writes an immutable per-run JSON summary locally to `results/runs/`.
 
 ### CUJ 3: Office-Link Saturation Safety Probe
 
-*   **Given**: A GTHost host is transferring data to/from the on-prem NAS (or `marvin` is transferring to/from a remote target) during a maintenance window, and an operator is watching office-side external RTT (`ping`/`mtr` from `marvin` or an office workstation).
+*   **Given**: A remote host (`altair`, `l2`, or `sylvester`) is transferring data to/from the on-prem NAS (or `marvin` is transferring to/from a remote target) during a maintenance window, and an operator is watching office-side external RTT (`ping`/`mtr` from `marvin` or an office workstation).
 *   **When**: The operator steps transfer rate/concurrency caps (`iperf3 -b`, MinIO `warp --concurrent`) upward across maintenance-window runs (for example, 25%, 50%, 75% of office ISP capacity).
-*   **Then**: If office-side external RTT or packet loss exceeds the configured threshold (provisional default `+20 ms` over baseline, pending Open Question 4), the operator halts the transfer (`Ctrl+C`, triggering cleanup), records the observed RTT delta and highest safe throughput ceiling in the run summary (`--office-rtt-note` / `--safe-rate-mbps`), and leaves office connectivity usable.
+*   **Then**: If office-side external RTT or packet loss degrades past an acceptable interactive level (for example, `+20 ms` over baseline as an operator reference), the operator halts the transfer (`Ctrl+C`, triggering cleanup), records the observed RTT delta and highest safe throughput ceiling in the run summary (`--office-rtt-note` / `--safe-rate-mbps`), and leaves office connectivity usable.
 
 ### CUJ 4: 3-Year Cost & Decision Comparison Report
 
 *   **Given**: Immutable per-run JSON summaries from `marvin`, `altair`, `sylvester`, and `l2` are committed in the repository alongside paper-filter network and hardware/hosting cost inputs in `config/costs.yaml`.
 *   **When**: The operator runs `bench-report` (or `bench-report --paper-filter` offline before running benchmarks).
-*   **Then**: The tool outputs a side-by-side comparison of Icechunk conformance, per-host layered throughput/latency (flagging any mismatched `cache_state` comparisons), office-link headroom, and 3-year total cost and raw capacity requirements, marking which candidates pass or fail the agreed decision gates.
+*   **Then**: The tool outputs a side-by-side comparison of Icechunk conformance (`PASS`/`FAIL`), per-host layered throughput/latency (flagging any mismatched `cache_state` comparisons), office-link headroom, and 3-year total cost and raw capacity requirements for team review.
 
 ## Technical Plan (Architecture)
 
@@ -96,19 +94,19 @@ The following operational inputs remain unresolved and should be filled in befor
 
 The benchmark harness is a thin Python orchestration wrapper around off-the-shelf network and S3 measurement tools (`iperf3`, `sftp`, and [MinIO `warp`](https://github.com/minio/warp)) plus a focused `icechunk`/`zarr` workload script. It evaluates single-location storage targets only—no hybrid read-through cache is included in Phase 1. NAS targets are scoped to SeaweedFS only (with [RustFS](https://github.com/rustfs/rustfs) deferred as a fallback only if SeaweedFS fails Stage 1 conformance), with the exact SeaweedFS version pinned in run provenance:
 
-| Target ID | Storage Backend | S3 Gateway | Network Location | SFTP Pathway Test |
+| Target ID | Storage Backend | S3 Gateway | Network Location / Endpoint | SFTP Pathway Test |
 | :--- | :--- | :--- | :--- | :--- |
-| `onprem-nas-seaweedfs` | On-prem NAS | SeaweedFS (version pinned) | Office LAN | Yes if SSH reachable (1 upload + download per host) |
-| `hosted-nas-seaweedfs` | Hosted NAS | SeaweedFS (version pinned) | Hosted / GTHost | Yes if SSH reachable (1 upload + download per host) |
+| `onprem-nas-seaweedfs` | On-prem NAS | SeaweedFS (`4.56` pinned) | Office LAN (WireGuard `wg-s3`) | Yes if SSH reachable (1 upload + download per host) |
+| `hosted-nas-seaweedfs` | Hosted NAS attached to `altair` (2 × 7.8 TB currently; upgrade required for 20.1 TB prod) | SeaweedFS (`4.56` pinned, `/mnt/b/dominik/seaweedfs`) | GTHost (`altair`, WireGuard `http://10.100.0.2:8333`) | Yes if SSH reachable (1 upload + download per host) |
 | `cloudflare-r2` | Cloudflare R2 | Managed S3 API | Cloudflare Edge | No (S3 API only) |
 
-One compute host (`marvin`, `altair`, `sylvester`, or `l2`) runs at a time during a coordinated maintenance window. Detailed runs (`full` profile) center on `marvin` (office-side baseline) and `altair` (hosted baseline), while `sylvester` and `l2` run a shorter `light` profile to verify whether their network paths match `altair` before expanding tests.
+One compute host (`marvin`, `altair`, `sylvester`, or `l2`) runs at a time during a coordinated maintenance window. Because none of the hosts have monthly byte caps, all four hosts run the same **single uniform benchmark profile**—sized to transfer enough data for TCP slow-start and S3 connection pools to stabilize (~4–6 minutes, ~4–8 GB total per run) while staying fast and repeatable.
 
 ```text
 Compute Hosts (one active per maintenance window)
 +----------+  +----------+  +-----------+  +------+
 |  marvin  |  |  altair  |  | sylvester |  |  l2  |
-| (office) |  | (GTHost) |  |  (GTHost) |  |(gt.) |
+| (office) |  | (GTHost) |  | (Bluehost)|  |(GT.) |
 +----+-----+  +----+-----+  +-----+-----+  +--+---+
      |             |              |           |
      +-------------+------+-------+-----------+
@@ -158,10 +156,9 @@ Compute Hosts (one active per maintenance window)
 Provisioning and operating SeaweedFS and the target buckets are manual operator pre-stage steps performed before running the harness; `bench/run.py` does not deploy or configure storage services. Before running Stage 1 against a target:
 
 *   **On-prem NAS & Hosted NAS (SeaweedFS):**
-    *   Deploy and start the SeaweedFS S3 gateway on each NAS and record its exact version string (and optional `nas_ram_gb`) for `config/targets.yaml`.
-    *   Configure TLS and network reachability (including the tunnel or reverse proxy path from GTHost hosts to the on-prem NAS).
-    *   Create a dedicated benchmark bucket (isolated from production data and the production 20 TB IMERG/SatWeave dataset), apply a hard NAS filesystem quota, verify whether the deployed SeaweedFS version supports 24–48 hour lifecycle expiration and `AbortIncompleteMultipartUpload`, and generate least-privilege S3 access/secret keys for that bucket only.
-    *   If SSH/SFTP is reachable on the pathway, create a dedicated temporary SFTP directory with per-target least-privilege SSH/SFTP credentials for the Tier 0 SFTP baseline, and optionally start `iperf3 -s` during the maintenance window.
+    *   Follow [setup-seaweedfs-wireguard.md](../../setup-seaweedfs-wireguard.md) to deploy SeaweedFS (`chrislusf/seaweedfs:4.56`) over the dedicated WireGuard tunnel (`wg-s3`, UDP `51821`) with a 300 GiB hard volume cap (`-volume.max=10`), dedicated `bench-storage` bucket, least-privilege `bench` key, and 48-hour lifecycle TTL + 1-day `AbortIncompleteMultipartUpload` rule.
+    *   `hosted-nas-seaweedfs` on `altair` (`/mnt/b/dominik/seaweedfs`, `http://10.100.0.1:8333`) is already provisioned with verified WireGuard handshakes from `marvin`, `sylvester`, and `l2`.
+    *   If SSH/SFTP is reachable on the pathway, create a dedicated temporary SFTP directory with per-target least-privilege SSH/SFTP credentials for the Tier 0 SFTP baseline, and optionally start `iperf3 -s -B <HOST_WG_IP> -p 5201` during the maintenance window.
 *   **Cloudflare R2:**
     *   Create a dedicated benchmark bucket with a 24–48 hour lifecycle expiration rule (including aborting incomplete multipart uploads) and a bucket-scoped R2 API token.
 *   **Compute Hosts (`marvin`, `altair`, `sylvester`, `l2`):**
@@ -193,7 +190,7 @@ Each tier isolates a different layer of the stack so network, S3 gateway, NAS ca
 
 1.  **Tier 0 — Wire Ceiling, RTT & SFTP Pathway Baseline (`bench/tier0_net.py`):**
     *   Runs `iperf3 -J -t <sec> -P <streams>` (upload, and `-R` for download; capped with `-b` on office-crossing paths) against the NAS host where reachable, plus a 20-sample ICMP `ping` RTT/packet-loss probe with automatic TCP-443 connect-time fallback when ICMP is blocked (common on Cloudflare R2).
-    *   Runs **1 SFTP baseline transfer per reachable NAS pathway** (upload and download of one fixed-size random file—512 MiB in `full`, 128 MiB in `light`—into a dedicated temporary benchmark directory on the NAS, deleted on exit). This isolates SeaweedFS S3 gateway overhead from plain encrypted file transfer over the same network path. Skipped with `status: skipped` for `cloudflare-r2` or if on-prem routing (Open Question 2) is HTTP/TLS-only. Because SFTP is single-stream SSH-encrypted, it is recorded as a non-S3 reference rather than an upper bound for parallel S3 transfers.
+    *   Runs **1 SFTP baseline transfer per reachable NAS pathway** (upload and download of one fixed-size 256 MiB random file into a dedicated temporary benchmark directory on the NAS, deleted on exit). This isolates SeaweedFS S3 gateway overhead from plain encrypted file transfer over the same network path. Skipped with `status: skipped` for `cloudflare-r2` or if SSH/SFTP is unreachable. Because SFTP is single-stream SSH-encrypted, it is recorded as a non-S3 reference rather than an upper bound for parallel S3 transfers.
 2.  **Tier 1 — Raw S3 Primitives via MinIO `warp` (`bench/tier1_s3.py`):**
     *   Runs MinIO `warp put`, `warp get` (reads into memory and discards, isolating S3 from client local disk), and `warp mixed` against the target bucket, passing credentials via `WARP_ACCESS_KEY`/`WARP_SECRET_KEY` environment variables (never CLI flags) and omitting `--noclear` so `warp` deletes test objects after each run.
     *   Tests two fixed object-size profiles using random data so NAS compression cannot inflate numbers:
@@ -215,7 +212,7 @@ Each tier isolates a different layer of the stack so network, S3 gateway, NAS ca
 Automated in-runner probing from a GTHost compute host to a public resolver would traverse only GTHost's uplink and miss the office ISP link entirely. Instead, whenever a test crosses the office ISP link (`crosses_office_link: true` for `marvin` <-> remote target or GTHost <-> `onprem-nas-seaweedfs`):
 
 *   An operator monitors office-side external RTT and packet loss in a second terminal on `marvin` (or an office workstation) using `ping` or `mtr` while running stepped transfer rates (`iperf3 -b`, MinIO `warp --concurrent`, and bounded `max_concurrent_requests` in Tier 2).
-*   If external RTT exceeds `baseline + max_rtt_delta_ms` (provisional default `+20 ms`, pending Open Question 4) or packet loss spikes, the operator interrupts the run (`Ctrl+C`, triggering `CleanupRegistry`) and records the observed peak RTT and highest safe throughput ceiling in the run JSON via `--office-rtt-note` / `--safe-rate-mbps`.
+*   If external RTT exceeds `baseline + 20 ms` (operator reference, not a hard disqualification threshold) or packet loss spikes, the operator interrupts the run (`Ctrl+C`, triggering `CleanupRegistry`) and records the observed peak RTT and highest safe throughput ceiling in the run JSON via `--office-rtt-note` / `--safe-rate-mbps`.
 
 ### Cache-State & Provenance Discipline
 
@@ -241,7 +238,7 @@ Automated in-runner probing from a GTHost compute host to a public resolver woul
 1.  Icechunk conformance gate (`PASS` / `FAIL`) per storage target.
 2.  Per-host Tier 0 (including SFTP baseline) / Tier 1 / Tier 2 throughput and p95 latency (tagged with `cache_state`, emitting a prominent warning whenever a `warm` NAS read is compared against a `cold`/`unknown` target).
 3.  Recorded office-link safe throughput ceiling and RTT notes.
-4.  3-year total cost and raw capacity footprint against the pre-agreed decision gates.
+4.  3-year total cost and raw capacity footprint (side-by-side comparison with no hard disqualification thresholds).
 
 ## Alternatives Considered
 
@@ -249,7 +246,7 @@ Automated in-runner probing from a GTHost compute host to a public resolver woul
 
 *   **Pros**: Eliminates cross-WAN latency between compute and storage; mature S3 conditional-PUT support and managed durability without operating a NAS or S3 gateway.
 *   **Cons**: Requires migrating or replicating GPU and general compute workloads onto cloud instances, raising recurring compute and storage costs well above existing hardware.
-*   **Reason for Rejection**: Recurring cloud GPU and storage costs significantly exceed operating existing on-prem (`marvin`) and GTHost (`altair`, `sylvester`, `l2`) servers.
+*   **Reason for Rejection**: Recurring cloud GPU and storage costs significantly exceed operating existing on-prem (`marvin`), GTHost (`altair`, `l2`), and Bluehost (`sylvester`) servers.
 
 ### Alternative B: Direct NFS/SMB Mount of NAS from All Four Compute Servers
 
@@ -367,13 +364,13 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 
 #### 4. `config/costs.yaml` (Create)
 
-*   **Type / Scope**: 3-year capacity, cost, and decision-gate configuration (decimal TB/GB units, $1\text{ TB} = 1000\text{ GB}$)
+*   **Type / Scope**: 3-year capacity and cost configuration (decimal TB/GB units, $1\text{ TB} = 1000\text{ GB}$)
 *   **Proposed Changes**: Define concrete YAML keys and placeholder defaults:
     *   `dataset`: `baseline_tb: 20.1`, `daily_growth_gb: 10.0`, `horizon_years: 3`, `snapshot_retention_overhead_pct: 10.0`, `empirical_chunk_mb: 8.0`, `empirical_compression_ratio: 1.0`, `monthly_ml_staging_reads_tb: 2.0`, `daily_commits: 4`.
     *   `r2`: `storage_usd_per_gb_month: 0.015`, `class_a_usd_per_million: 4.50`, `class_b_usd_per_million: 0.36`, `max_writes_per_sec_per_key: 1`.
-    *   `nas_onprem` & `nas_hosted`: `raid_multiplier: 1.33`, `min_free_headroom_fraction: 0.20`, `hardware_3yr_usd: 0.0`, `hosting_power_monthly_usd: 0.0`, `backup_monthly_usd: 0.0`, `ops_monthly_usd: 0.0` (placeholders to fill in Stage 0).
-    *   `network_caps`: `office_upload_mbps: null`, `office_download_mbps: null`, `GTHost_port_mbps: null`.
-    *   `decision_gates`: `max_office_rtt_delta_ms: 20.0`, `max_3yr_total_usd: null`.
+    *   `nas_onprem` & `nas_hosted`: `raid_multiplier: 1.33`, `min_free_headroom_fraction: 0.20`, `current_raw_tb` (`15.6` for `nas_hosted` on `altair` 2 × 7.8 TB, flagging that a drive upgrade or custom GTHost build is required for the 20.1 TB baseline), `hardware_3yr_usd: 0.0`, `hosting_power_monthly_usd: 0.0`, `backup_monthly_usd: 0.0`, `ops_monthly_usd: 0.0` (placeholders to fill as quotes arrive).
+    *   `network_caps`: `office_nominal_mbps: 1000`, `office_upload_mbps: 900`, `office_download_mbps: 900`, `office_monthly_cap_tb: null`, `host_ports_mbps: {altair: 2000, l2: 500, sylvester: null}` (`altair` and `l2` unmetered on GTHost; `sylvester` on Bluehost TBD).
+    *   `existing_compute_reference`: `altair_monthly_usd: 350` (includes current 2 × 7.8 TB attached NAS), `l2_monthly_usd: 200`, `sylvester_monthly_usd: null` (context only, excluded from incremental storage TCO).
 
 #### 5. `bench/__init__.py` (Create)
 
@@ -385,10 +382,10 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 *   **Type / Scope**: Stage 0 paper filter and 3-year total cost/capacity calculator
 *   **Proposed Changes**: Load `config/costs.yaml` and compute in decimal TB/GB:
     *   Usable Year-3 TB: `usable_y3_tb = (baseline_tb + daily_growth_gb * 365 * horizon_years / 1000) * (1 + snapshot_retention_overhead_pct / 100)`.
-    *   Upfront NAS raw TB: `raw_tb = usable_y3_tb * raid_multiplier / (1 - min_free_headroom_fraction)`.
+    *   Upfront NAS raw TB: `raw_tb = usable_y3_tb * raid_multiplier / (1 - min_free_headroom_fraction)` (flagging whether `current_raw_tb < raw_tb`, e.g., `altair`'s current 15.6 TB raw requires a drive upgrade).
     *   3-year R2 storage cost: sum over months `m = 0..35` of `(baseline_gb + m * 30.4375 * daily_growth_gb) * (1 + snapshot_retention_overhead_pct / 100) * storage_usd_per_gb_month`.
     *   3-year R2 Class A/B request costs derived analytically from `daily_growth_gb / empirical_chunk_mb`, `daily_commits`, and `monthly_ml_staging_reads_tb / empirical_chunk_mb`, plus flagging `max_writes_per_sec_per_key: 1`.
-    *   3-year NAS TCO (`hardware_3yr_usd + 36 * (hosting_power_monthly_usd + backup_monthly_usd + ops_monthly_usd)`) and pass/fail evaluation against `decision_gates`.
+    *   3-year NAS TCO (`hardware_3yr_usd + 36 * (hosting_power_monthly_usd + backup_monthly_usd + ops_monthly_usd)`) presented side by side with R2 (no hard disqualification thresholds).
 
 *   **Phase 0 Checkpoint:** `pytest tests/test_warp_and_cost_model.py -k cost` and `bench-report --paper-filter` run offline with zero credentials and output the Stage 0 feasibility table.
 
@@ -396,16 +393,16 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 
 #### 7. `config/targets.yaml` (Create)
 
-*   **Type / Scope**: Non-secret storage target and profile configuration
+*   **Type / Scope**: Non-secret storage target and uniform benchmark configuration
 *   **Proposed Changes**: Define structured YAML keys:
-    *   `targets.<target_id>` (`onprem-nas-seaweedfs`, `hosted-nas-seaweedfs`, `cloudflare-r2`): `endpoint_url`, `bucket`, `region`, `force_path_style`, `access_key_env`, `secret_key_env`, `gateway_name`, `gateway_version`, `nas_ram_gb` (optional, default `null`), `iperf3_host` (nullable), `iperf3_port` (default `5201`), `sftp_host` (nullable), `sftp_port` (default `22`), `sftp_user_env` (nullable), `sftp_identity_env` (nullable), `sftp_temp_dir` (nullable), `crosses_office_link_hosts` (list of hostnames).
-    *   `profiles.full` (`marvin`, `altair`) and `profiles.light` (`sylvester`, `l2`): concrete defaults for `iperf3_duration_s` (`15` / `10`), `iperf3_streams` (`4` / `2`), `sftp_file_mib` (`512` / `128`), `warp_chunk_size` (`8MiB`), `warp_meta_size` (`32KiB`), `warp_duration_s` (`30` / `15`), `warp_concurrency` (`16` / `8`), `zarr_async_concurrency` (`128`), `icechunk_max_concurrent_requests` (`256` / `128`), `fork_merge_workers` (`4` / `2`), `metadata_commits` (`20` / `10`), `metadata_commit_interval_s` (`1.2`), `max_duration_s` (`900` / `300`), `max_bytes_gb` (`8.0` / `2.0`).
+    *   `targets.<target_id>` (`onprem-nas-seaweedfs`, `hosted-nas-seaweedfs` at `http://10.100.0.2:8333`, `cloudflare-r2`): `endpoint_url`, `bucket` (`bench-storage`), `region`, `force_path_style`, `access_key_env`, `secret_key_env`, `gateway_name`, `gateway_version` (`4.56`), `nas_ram_gb` (optional, default `null`), `iperf3_host` (nullable), `iperf3_port` (default `5201`), `sftp_host` (nullable), `sftp_port` (default `22`), `sftp_user_env` (nullable), `sftp_identity_env` (nullable), `sftp_temp_dir` (nullable), `crosses_office_link_hosts` (list of hostnames).
+    *   `benchmark` (single uniform profile across all four hosts, ~4–6 min / ~4–8 GB per run): `iperf3_duration_s: 15`, `iperf3_streams: 4`, `sftp_file_mib: 256`, `warp_chunk_size: "8MiB"`, `warp_meta_size: "32KiB"`, `warp_duration_s: 20`, `warp_concurrency: 16`, `zarr_async_concurrency: 128`, `icechunk_max_concurrent_requests: 256`, `incremental_chunks: 8`, `async_parallel_chunks: 64`, `fork_merge_workers: 4`, `fork_merge_chunks: 64`, `metadata_commits: 10`, `metadata_commit_interval_s: 1.2`, `max_duration_s: 600`, `max_bytes_gb: 10.0`.
 
 #### 8. `bench/models.py` (Create)
 
 *   **Type / Scope**: Stdlib `dataclasses` schemas and JSON serialization
 *   **Proposed Changes**: Define typed dataclasses with explicit `Optional` fields and standardized `*_p50_ms` / `*_p95_ms` / `*_p99_ms` latency names:
-    *   `Provenance`: `run_id`, `started_at_utc`, `ended_at_utc`, `host`, `target_id`, `profile`, `gateway_name`, `gateway_version`, `git_sha`, `git_dirty`, `tool_versions` (`iperf3`, `warp`, `ssh`, `python`, `icechunk`, `zarr`), `office_rtt_note` (`Optional[str]`), `safe_rate_mbps` (`Optional[float]`).
+    *   `Provenance`: `run_id`, `started_at_utc`, `ended_at_utc`, `host`, `target_id`, `gateway_name`, `gateway_version`, `git_sha`, `git_dirty`, `tool_versions` (`iperf3`, `warp`, `ssh`, `python`, `icechunk`, `zarr`), `office_rtt_note` (`Optional[str]`), `safe_rate_mbps` (`Optional[float]`).
     *   `ConformanceResult`: `passed`, `if_none_match`, `if_match`, `byte_range`, `multipart_etag`, `icechunk_conflict`, `errors` (`list[str]`).
     *   `Tier0Result`: `iperf3_upload_mbps` (`Optional[float]`), `iperf3_download_mbps` (`Optional[float]`), `rtt_probe_method` (`"icmp" | "tcp"`), `rtt_p50_ms`, `rtt_p95_ms`, `packet_loss_pct`, `sftp_status` (`"ok" | "skipped"`), `sftp_upload_mbps` (`Optional[float]`), `sftp_download_mbps` (`Optional[float]`), `sftp_file_bytes` (`Optional[int]`).
     *   `Tier1Result`: per-profile (`chunk`, `metadata`) `put`, `get`, `mixed` metrics (`mbps`, `ops_per_sec`, `p50_ms`, `p95_ms`, `p99_ms`), `cache_state` (`"warm" | "cold" | "unknown"`), `cache_evidence` (non-empty `str`).
@@ -449,7 +446,7 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 *   **Proposed Changes**:
     *   `iperf3 -J -t <sec> -P <streams>` (upload, plus `-R` for download; optional `-b` cap on office-crossing paths), skipped with `None` fields when `iperf3_host` is null.
     *   20-sample ICMP `ping` RTT/packet-loss probe against target host, falling back automatically to 20 TCP-443 connect timings (`rtt_probe_method = "tcp"`) when ICMP fails.
-    *   One batch-mode SFTP upload and download (`sftp -i <key> -P <port> -o BatchMode=yes -b <batchfile>`) of a locally generated `os.urandom` file (`512 MiB` in `full`, `128 MiB` in `light`) using per-target SFTP env vars; records `sftp_status = "skipped"` for `cloudflare-r2` or when `sftp_host` is unreachable/null; deletes local and remote temp files via `CleanupRegistry`.
+    *   One batch-mode SFTP upload and download (`sftp -i <key> -P <port> -o BatchMode=yes -b <batchfile>`) of a locally generated 256 MiB `os.urandom` file using per-target SFTP env vars; records `sftp_status = "skipped"` for `cloudflare-r2` or when `sftp_host` is unreachable/null; deletes local and remote temp files via `CleanupRegistry`.
 
 #### 13. `bench/tier1_s3.py` (Create)
 
@@ -463,18 +460,18 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 *   **Type / Scope**: Tier 2 Zarr/Icechunk and local ML staging benchmark
 *   **Proposed Changes**:
     *   Configure `zarr.config.set({"async.concurrency": 128})` and `icechunk.RepositoryConfig(max_concurrent_requests=...)` using `build_icechunk_storage` and random `float32` NumPy arrays (8 MiB chunks, `compressors=None`) under `bench/<run_id>/tier2/`:
-        *   Incremental append write + commit (8 chunks in `full`, 4 in `light`).
-        *   Single-session async parallel write + commit (64 chunks in `full`, 16 in `light`, `async.concurrency = 128`).
-        *   Multi-process `icechunk` fork/merge archive write: open a dedicated `Repository` with `max_concurrent_requests = max_total // workers`, fork across `spawn` workers (`4` in `full`, `2` in `light`) via `Session.fork()`, write disjoint chunk regions, merge via `Session.merge()`, and commit.
-        *   Metadata/commit scaling probe: `20` (`full`) / `10` (`light`) small commits paced at `metadata_commit_interval_s = 1.2` (configurable).
-        *   Local ML batch staging: read chunks asynchronously (`async.concurrency = 128`) into `results/scratch/<run_id>/batch.npy` on client NVMe disk and measure end-to-end staging MB/s.
+        *   Incremental append write + commit (8 chunks = 64 MiB).
+        *   Single-session async parallel write + commit (64 chunks = 512 MiB, `async.concurrency = 128`).
+        *   Multi-process `icechunk` fork/merge archive write: open a dedicated `Repository` with `max_concurrent_requests = max_total // workers`, fork across 4 `spawn` workers via `Session.fork()`, write 64 disjoint chunks (512 MiB), merge via `Session.merge()`, and commit.
+        *   Metadata/commit scaling probe: 10 small commits paced at `metadata_commit_interval_s = 1.2` (configurable).
+        *   Local ML batch staging: read the 64-chunk (512 MiB) array asynchronously (`async.concurrency = 128`) into `results/scratch/<run_id>/batch.npy` on client NVMe disk and measure end-to-end staging MB/s.
     *   Run one post-hoc `ListObjectsV2` object count under `bench/<run_id>/tier2/` before cleanup, populate `Tier2Result` with concurrency settings, `post_hoc_object_count`, `cache_state`, and `cache_evidence`, and register remote/local scratch paths with `CleanupRegistry`.
 
 #### 15. `bench/run.py` (Create)
 
 *   **Type / Scope**: Top-level benchmark runner CLI
 *   **Proposed Changes**:
-    *   Load `.env.local` (if present) via `python-dotenv`, parse CLI flags (`--target`, `--host` defaulting to `socket.gethostname()`, `--profile full|light`, `--conformance-only`, `--max-duration`, `--max-bytes`, `--skip-tier0`, `--allow-dirty`, `--cache-state`, `--cache-evidence`, `--office-rtt-note`, `--safe-rate-mbps`, `--dry-run`).
+    *   Load `.env.local` (if present) via `python-dotenv`, parse CLI flags (`--target`, `--host` defaulting to `socket.gethostname()`, `--conformance-only`, `--max-duration`, `--max-bytes`, `--skip-tier0`, `--allow-dirty`, `--cache-state`, `--cache-evidence`, `--office-rtt-note`, `--safe-rate-mbps`, `--dry-run`).
     *   In `--dry-run`, validate configs and print planned stage commands and upfront byte/duration bounds without requiring S3 credentials or network access (exit `0`).
     *   Orchestrate in order: (1) config/env validation, (2) `check_git_state`, (3) Stage 1 conformance gate (write JSON and exit `2` on failure, or exit `0` if `--conformance-only` passes), (4) Stage 2 Tier 0 / Tier 1 / Tier 2 with per-stage wall-clock timeouts (exit `3` on timeout/error), (5) best-effort cleanup via `CleanupRegistry`, (6) secret-scrubbed local JSON write to `results/runs/`. Does not run `git commit` or `git push`.
 
@@ -501,13 +498,13 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 #### 19. `tests/test_warp_and_cost_model.py` (Create)
 
 *   **Type / Scope**: Phase 2 unit tests
-*   **Proposed Changes**: Test MinIO `warp --json` summary parsing and `bench/cost_model.py` 3-year decimal-TB capacity/cost math (20.1 TB + 10 GB/day growth, snapshot overhead, NAS raw capacity headroom, 36-month R2 storage + analytical Class A/B scaling, and hard gate pass/fail output).
+*   **Proposed Changes**: Test MinIO `warp --json` summary parsing and `bench/cost_model.py` 3-year decimal-TB capacity/cost math (20.1 TB + 10 GB/day growth, snapshot overhead, NAS raw capacity headroom and current-capacity shortfall flag, and 36-month R2 storage + analytical Class A/B scaling).
 
 ### Verification Plan
 
 *   **Unit Tests**: `pytest` covering `tests/test_models_and_safety.py`, `tests/test_conformance.py`, and `tests/test_warp_and_cost_model.py` (all mocked, no live network or credentials required).
 *   **Static Analysis & Linting**: `ruff check bench tests` and `ruff format --check bench tests`.
-*   **Dry-Run & Stage 0 CLI Checks**: `bench-report --paper-filter` and `bench-run --target cloudflare-r2 --profile light --dry-run` to confirm config parsing, CLI flags, and Stage 0 cost model execution without credentials or remote bucket access.
+*   **Dry-Run & Stage 0 CLI Checks**: `bench-report --paper-filter` and `bench-run --target cloudflare-r2 --dry-run` to confirm config parsing, CLI flags, and Stage 0 cost model execution without credentials or remote bucket access.
 *   **Live Preflight Verification (Operator-Run)**: Run `bench-run --conformance-only --target <id>` against each provisioned benchmark bucket before scheduling Stage 2 maintenance-window runs, confirming cleanup leaves zero objects and zero incomplete multipart uploads under `bench/<run_id>/`.
 
 --------------------------------------------------------------------------------

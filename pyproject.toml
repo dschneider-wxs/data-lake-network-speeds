@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "data-lake-network-speeds"
+version = "0.1.0"
+description = "Reproducible S3/NAS/R2 benchmark runner and 3-year TCO analyzer for data lake storage evaluation"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.36",
+    "icechunk>=2.0.4",
+    "zarr>=3.0",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "python-dotenv>=1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+]
+
+[project.scripts]
+bench-run = "bench.run:main"
+bench-report = "bench.report:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["bench"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
