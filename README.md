@@ -38,7 +38,7 @@ Never commit `.env.local` or real secrets.
 
 Before running live benchmarks against a storage target:
 
-1. **On-prem / Hosted NAS (SeaweedFS):** Follow [setup-seaweedfs-wireguard.md](./setup-seaweedfs-wireguard.md) to stand up `chrislusf/seaweedfs:4.56` over `wg-s3`, create the dedicated `bench-storage` bucket with least-privilege credentials, enforce the volume cap (`-volume.max=10`), and verify the 48-hour lifecycle TTL + 1-day `AbortIncompleteMultipartUpload` rule.
+1. **On-prem / Hosted NAS (SeaweedFS):** Follow [setup-seaweedfs-wireguard.md](./setup-seaweedfs-wireguard.md) to stand up `chrislusf/seaweedfs:4.56` over `wg-s3`, create the dedicated `bench-storage` bucket with least-privilege credentials, enforce the volume cap (`-volume.max=10`), and verify the 48-hour lifecycle TTL + 1-day `AbortIncompleteMultipartUpload` rule. For Tier 0 `iperf3` benchmarks, ensure `iperf3 -s` is running on the storage host and TCP `5201` is allowed on `wg-s3` (`sudo ufw allow in on wg-s3 to <HOST_WG_IP> port 5201 proto tcp`)—if port `5201` is blocked, remote clients time out on Tier 0 `iperf3` even though S3 (`8333`) succeeds.
 2. **Cloudflare R2:** Provision a dedicated benchmark bucket with a 24–48 hour lifecycle expiration rule (including aborting incomplete multipart uploads) and a bucket-scoped R2 API token.
 3. **Maintenance Window:** Run only one compute host at a time against a given target.
 

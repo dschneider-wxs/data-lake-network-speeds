@@ -450,10 +450,16 @@ From another host on `wg-s3`:
 curl -i "http://<HOST_WG_IP>:8333/status"    # expect HTTP 200
 ```
 
-For Tier 0 wire-ceiling benchmarks on the exact same WireGuard path, bind `iperf3` to the WireGuard IP during the maintenance window:
+For Tier 0 wire-ceiling benchmarks on the exact same WireGuard path, ensure `iperf3 -s` is running on the storage host (either system `iperf3` service or bound explicitly to the WireGuard IP during the maintenance window):
 
 ```bash
 iperf3 -s -B <HOST_WG_IP> -p 5201
+```
+
+Then verify port `5201` is reachable from the remote client (if this times out while port `8333` succeeds, confirm `sudo ufw allow in on wg-s3 to <HOST_WG_IP> port 5201 proto tcp` is active on the storage host):
+
+```bash
+iperf3 -c <HOST_WG_IP> -p 5201 -t 2 --connect-timeout 3000
 ```
 
 ---
