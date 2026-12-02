@@ -47,7 +47,7 @@ targets:
 
   cloudflare-r2:
     # Replace <account-id> with your Cloudflare R2 account ID before running against R2.
-    endpoint_url: "https://<account-id>.r2.cloudflarestorage.com"
+    endpoint_url: "https://5911b5314093b9e112cbadd349219cc8.r2.cloudflarestorage.com"
     bucket: "bench-storage"
     region: "auto"
     force_path_style: false
