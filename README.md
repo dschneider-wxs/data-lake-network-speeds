@@ -8,8 +8,8 @@ See [docs/designs/data-lake-storage-benchmark.md](./docs/designs/data-lake-stora
 
 - **Python** `>=3.12` and [`uv`](https://docs.astral.sh/uv/)
 - **Stage 2 host tools** (needed when running live benchmarks):
+  - `docker` (used to run `quay.io/minio/aistor/warp:v1.8.2` with `--network host`)
   - `iperf3`
-  - MinIO [`warp`](https://github.com/minio/warp)
   - OpenSSH `sftp` (optional, for Tier 0 SFTP baseline on reachable NAS pathways)
 
 ## Setup
@@ -44,16 +44,19 @@ Before running live benchmarks against a storage target:
 
 ## CLI Usage
 
-### Stage 0: Offline Paper Filter (`bench-report`) — *Available Now*
+### Stage 0 & Decision Report (`bench-report`)
 
-Compute 3-year usable/raw storage projections, side-by-side R2 vs. NAS TCO, and network transfer feasibility from [config/costs.yaml](./config/costs.yaml) without network access or credentials:
+Compute 3-year usable/raw storage projections, side-by-side R2 vs. NAS TCO, and network transfer feasibility from [config/costs.yaml](./config/costs.yaml), or generate the full side-by-side benchmark comparison across `results/runs/*.json`:
 
 ```bash
-# Print Markdown feasibility report to stdout
+# Stage 0 offline paper filter only (no network or credentials required)
 uv run bench-report --paper-filter
 
-# Use a custom costs config or write the report to a file
-uv run bench-report --paper-filter --costs-config config/costs.yaml --output report.md
+# Full benchmark & 3-year TCO decision report across results/runs/
+uv run bench-report
+
+# Write report to a file
+uv run bench-report --output report.md
 ```
 
 **Flags for `bench-report`:**
@@ -62,13 +65,13 @@ uv run bench-report --paper-filter --costs-config config/costs.yaml --output rep
 | :--- | :--- | :--- |
 | `--paper-filter` | `false` | Run Stage 0 offline capacity, 3-year TCO, and network feasibility report only |
 | `--costs-config` | `config/costs.yaml` | Path to 3-year cost and capacity inputs YAML |
-| `--targets-config` | `config/targets.yaml` | Path to targets YAML *(used by full comparison report in Phase 2)* |
-| `--runs-dir` | `results/runs` | Directory of immutable per-run JSON summaries *(Phase 2)* |
+| `--targets-config` | `config/targets.yaml` | Path to targets YAML |
+| `--runs-dir` | `results/runs` | Directory of immutable per-run JSON summaries |
 | `--output` | stdout | Optional file path to write the generated Markdown report |
 
-### Stage 1 & Stage 2: Conformance Gate & Layered Benchmarks (`bench-run`) — *Phase 1 & 2*
+### Stage 1 & Stage 2: Conformance Gate & Layered Benchmarks (`bench-run`)
 
-Once Phases 1–2 are implemented, `bench-run` orchestrates conformance checks and layered Tier 0/1/2 benchmarks:
+`bench-run` orchestrates Stage 1 conformance checks and Stage 2 Tier 0/1/2 benchmarks:
 
 ```bash
 # Dry-run config and bounds check (no credentials or network required)
@@ -85,6 +88,27 @@ uv run bench-run --target hosted-nas-seaweedfs \
 
 When running across the office ISP link, monitor office-side external RTT in a second terminal on `marvin` (or an office workstation) with `ping` or `mtr` and press `Ctrl+C` if RTT exceeds `baseline + 20 ms`.
 
+**Flags for `bench-run`:**
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--target` | *(required)* | Target ID from `config/targets.yaml` (`onprem-nas-seaweedfs`, `hosted-nas-seaweedfs`, `cloudflare-r2`) |
+| `--targets-config` | `config/targets.yaml` | Path to targets YAML configuration |
+| `--host` | `socket.gethostname()` | Compute host label recorded in run provenance |
+| `--conformance-only` | `false` | Run Stage 1 Icechunk S3 conformance gate only (<=60s) and exit |
+| `--dry-run` | `false` | Validate config and print planned stages/bounds without credentials or network access |
+| `--max-duration` | `benchmark.max_duration_s` (`600`) | Override maximum overall run duration in seconds |
+| `--max-bytes` | `benchmark.max_bytes_gb` (`10.0`) | Override maximum transfer bound in GB |
+| `--skip-tier0` | `false` | Skip Tier 0 (`iperf3`, RTT ping/TCP, and SFTP baseline) checks |
+| `--allow-dirty` | `false` | Allow running with uncommitted changes in the git working tree (still records `git_dirty: true`) |
+| `--cache-state` | auto (`warm`) | Explicit `cache_state` override (`warm`, `cold`, or `unknown`) for controlled tests; requires `--cache-evidence` |
+| `--cache-evidence` | `None` | Evidence string explaining how `--cache-state` was verified (required when `--cache-state` is set) |
+| `--office-rtt-note` | `None` | Operator-recorded office-side RTT observation saved in provenance and Section 3 of `bench-report` |
+| `--safe-rate-mbps` | `None` | Highest safe office-link throughput in Mbps: caps Tier 0 `iperf3 -b` and records the ceiling in provenance and `bench-report` |
+| `--results-dir` | `results/runs` | Directory to write immutable, secret-scrubbed per-run JSON summaries |
+
+**Exit codes for `bench-run`:** `0` success, `1` config/git/CLI validation error, `2` Stage 1 conformance gate failed, `3` Stage 2 error or timeout.
+
 After a run writes its secret-free summary to `results/runs/<timestamp>_<host>_<target>_<sha>_<rand4>.json`, commit and push manually using repo-scoped credentials:
 
 ```bash
@@ -100,14 +124,14 @@ If a run is killed abruptly (`SIGKILL`/OOM) before its cleanup trap runs, purge 
 ```bash
 AWS_ACCESS_KEY_ID="$HOSTED_S3_ACCESS_KEY" \
 AWS_SECRET_ACCESS_KEY="$HOSTED_S3_SECRET_KEY" \
-aws --endpoint-url http://10.100.0.2:8333 s3 rm s3://bench-storage/bench/ --recursive
+aws --endpoint-url http://10.100.0.1:8333 s3 rm s3://bench-storage/bench/ --recursive
 ```
 
 ## Development & Tests
 
 ```bash
-# Run Stage 0 cost model tests
-uv run pytest tests/test_warp_and_cost_model.py -k cost -v
+# Run unit tests
+uv run pytest tests/ -v
 
 # Lint and format check
 uv run ruff check bench tests

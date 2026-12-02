@@ -29,6 +29,7 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)(secret|token|password)\s*[:=]"),
 )
 MIN_SECRET_SCRUB_LEN = 8
+WARP_DOCKER_IMAGE = "quay.io/minio/aistor/warp:v1.8.2"
 
 
 def resolve_s3_credentials(target_cfg: TargetConfig) -> tuple[str, str]:
@@ -137,7 +138,7 @@ def collect_tool_versions() -> dict[str, str | None]:
     """Collect versions of external CLI tools and Python libraries for run provenance."""
     return {
         "iperf3": _probe_cmd_version(["iperf3", "--version"]),
-        "warp": _probe_cmd_version(["warp", "--version"]),
+        "warp": _probe_cmd_version(["docker", "run", "--rm", WARP_DOCKER_IMAGE, "--version"]),
         "ssh": _probe_cmd_version(["ssh", "-V"], use_stderr=True),
         "python": sys.version.split()[0],
         "icechunk": getattr(icechunk, "__version__", None),

@@ -19,7 +19,9 @@ from bench.cost_model import (
     format_paper_filter_markdown,
     load_costs_config,
 )
+from bench.report import format_full_report, load_latest_runs
 from bench.report import main as report_main
+from bench.tier1_s3 import parse_warp_json
 
 REPO_SAMPLE_COSTS_YAML = """\
 dataset:
@@ -207,3 +209,219 @@ def test_cost_model_paper_filter_cli_and_markdown(
     # Also verify direct formatting matches
     rendered = format_paper_filter_markdown(evaluate_paper_filter(load_costs_config(costs_path)))
     assert rendered.strip() == out.strip()
+
+
+def test_parse_warp_json_extracts_throughput_and_latencies() -> None:
+    sample_warp = {
+        "v": 2,
+        "total": {
+            "throughput": {
+                "measure_duration_millis": 2000,
+                "bytes": 100_000_000.0,
+                "ops": 200,
+            },
+            "requests_by_client": {
+                "c1": [
+                    {
+                        "single_sized_requests": {
+                            "dur_median_millis": 5.5,
+                            "dur_90_millis": 8.2,
+                            "dur_99_millis": 12.4,
+                        }
+                    }
+                ]
+            },
+        },
+        "by_op_type": {
+            "PUT": {
+                "throughput": {
+                    "measure_duration_millis": 4000,
+                    "bytes": 320_000_000.0,
+                    "ops": 40,
+                },
+                "requests_by_client": {
+                    "c1": [
+                        {
+                            "single_sized_requests": {
+                                "dur_median_millis": 10.0,
+                                "dur_95_millis": 14.5,
+                                "dur_99_millis": 19.0,
+                            }
+                        }
+                    ]
+                },
+            }
+        },
+    }
+
+    put_metrics = parse_warp_json(sample_warp, op_name="put")
+    assert put_metrics.mbps == pytest.approx(80.0)
+    assert put_metrics.ops_per_sec == pytest.approx(10.0)
+    assert put_metrics.p50_ms == pytest.approx(10.0)
+    assert put_metrics.p95_ms == pytest.approx(14.5)
+    assert put_metrics.p99_ms == pytest.approx(19.0)
+
+    # Mixed / total falls back to dur_90_millis when dur_95_millis is absent
+    total_metrics = parse_warp_json(sample_warp)
+    assert total_metrics.mbps == pytest.approx(50.0)
+    assert total_metrics.ops_per_sec == pytest.approx(100.0)
+    assert total_metrics.p50_ms == pytest.approx(5.5)
+    assert total_metrics.p95_ms == pytest.approx(8.2)
+    assert total_metrics.p99_ms == pytest.approx(12.4)
+
+
+def test_report_deduplicates_latest_run_and_flags_cache_mismatch(tmp_path: Path) -> None:
+    import json
+
+    from bench.models import TargetConfig
+
+    def _write_run(
+        filename: str,
+        *,
+        started: str,
+        host: str,
+        target_id: str,
+        cache_state: str,
+        put_mbps: float,
+    ) -> None:
+        payload = {
+            "provenance": {
+                "run_id": filename,
+                "started_at_utc": started,
+                "ended_at_utc": started,
+                "host": host,
+                "target_id": target_id,
+                "gateway_name": "seaweedfs",
+                "gateway_version": "4.56",
+                "git_sha": "abc1234",
+                "git_dirty": False,
+                "office_rtt_note": None,
+                "safe_rate_mbps": None,
+            },
+            "conformance": {"passed": True, "errors": []},
+            "tier0": None,
+            "tier1": {
+                "chunk": {
+                    "put": {
+                        "mbps": put_mbps,
+                        "ops_per_sec": 10.0,
+                        "p50_ms": 5.0,
+                        "p95_ms": 8.0,
+                        "p99_ms": 12.0,
+                    },
+                    "get": {
+                        "mbps": put_mbps * 1.5,
+                        "ops_per_sec": 15.0,
+                        "p50_ms": 4.0,
+                        "p95_ms": 7.0,
+                        "p99_ms": 10.0,
+                    },
+                    "mixed": {
+                        "mbps": put_mbps,
+                        "ops_per_sec": 12.0,
+                        "p50_ms": 5.0,
+                        "p95_ms": 8.0,
+                        "p99_ms": 12.0,
+                    },
+                },
+                "metadata": {
+                    "put": {
+                        "mbps": 5.0,
+                        "ops_per_sec": 150.0,
+                        "p50_ms": 2.0,
+                        "p95_ms": 4.0,
+                        "p99_ms": 6.0,
+                    },
+                    "get": {
+                        "mbps": 6.0,
+                        "ops_per_sec": 180.0,
+                        "p50_ms": 1.5,
+                        "p95_ms": 3.0,
+                        "p99_ms": 5.0,
+                    },
+                    "mixed": {
+                        "mbps": 5.5,
+                        "ops_per_sec": 160.0,
+                        "p50_ms": 2.0,
+                        "p95_ms": 4.0,
+                        "p99_ms": 6.0,
+                    },
+                },
+                "cache_state": cache_state,
+                "cache_evidence": "test evidence",
+            },
+            "tier2": None,
+        }
+        (tmp_path / filename).write_text(json.dumps(payload), encoding="utf-8")
+
+    # Two runs for (altair, hosted-nas-seaweedfs): newer one (200.0 MB/s) must win
+    _write_run(
+        "older.json",
+        started="2026-12-01T10:00:00Z",
+        host="altair",
+        target_id="hosted-nas-seaweedfs",
+        cache_state="warm",
+        put_mbps=50.0,
+    )
+    _write_run(
+        "newer.json",
+        started="2026-12-02T10:00:00Z",
+        host="altair",
+        target_id="hosted-nas-seaweedfs",
+        cache_state="warm",
+        put_mbps=200.0,
+    )
+    _write_run(
+        "r2.json",
+        started="2026-12-02T11:00:00Z",
+        host="altair",
+        target_id="cloudflare-r2",
+        cache_state="unknown",
+        put_mbps=120.0,
+    )
+
+    latest = load_latest_runs(tmp_path)
+    assert len(latest) == 2
+    assert latest[("altair", "hosted-nas-seaweedfs")]["tier1"]["chunk"]["put"]["mbps"] == 200.0
+
+    targets = {
+        "hosted-nas-seaweedfs": TargetConfig(
+            target_id="hosted-nas-seaweedfs",
+            endpoint_url="http://10.100.0.1:8333",
+            bucket="bench-storage",
+            region="us-east-1",
+            force_path_style=True,
+            access_key_env="HOSTED_S3_ACCESS_KEY",
+            secret_key_env="HOSTED_S3_SECRET_KEY",
+            gateway_name="seaweedfs",
+            gateway_version="4.56",
+        ),
+        "cloudflare-r2": TargetConfig(
+            target_id="cloudflare-r2",
+            endpoint_url="https://example.r2.cloudflarestorage.com",
+            bucket="bench-storage",
+            region="auto",
+            force_path_style=False,
+            access_key_env="R2_ACCESS_KEY",
+            secret_key_env="R2_SECRET_KEY",
+            gateway_name="cloudflare-r2",
+            gateway_version="managed",
+        ),
+        "onprem-nas-seaweedfs": TargetConfig(
+            target_id="onprem-nas-seaweedfs",
+            endpoint_url="http://10.100.0.2:8333",
+            bucket="bench-storage",
+            region="us-east-1",
+            force_path_style=True,
+            access_key_env="ONPREM_S3_ACCESS_KEY",
+            secret_key_env="ONPREM_S3_SECRET_KEY",
+            gateway_name="seaweedfs",
+            gateway_version="4.56",
+        ),
+    }
+
+    md = format_full_report(targets=targets, latest_runs=latest, costs_markdown="# Costs")
+    assert "200.0 / 300.0" in md
+    assert "50.0 /" not in md
+    assert "WARNING (Tier 1): Comparing mismatched cache states" in md
+    assert "| `onprem-nas-seaweedfs` | seaweedfs 4.56 | N/A | N/A | No runs recorded |" in md

@@ -7,19 +7,31 @@ import os
 import secrets
 import socket
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from bench.conformance import run_conformance
-from bench.models import Provenance, RunSummary, load_targets_config
+from bench.models import (
+    Provenance,
+    RunSummary,
+    Tier0Result,
+    Tier1Result,
+    Tier2Result,
+    load_targets_config,
+)
 from bench.safety import (
+    WARP_DOCKER_IMAGE,
     CleanupRegistry,
     check_git_state,
     collect_tool_versions,
     scrub_and_write_json,
 )
+from bench.tier0_net import run_tier0
+from bench.tier1_s3 import run_tier1
+from bench.tier2_icechunk import run_tier2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -122,6 +134,10 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv(".env.local", override=False)
     args = build_parser().parse_args(argv)
 
+    if args.cache_state is not None and not (args.cache_evidence and args.cache_evidence.strip()):
+        print("Error: --cache-evidence is required when --cache-state is set.", file=sys.stderr)
+        return 1
+
     cfg = load_targets_config(args.targets_config)
     if args.target not in cfg.targets:
         valid = ", ".join(sorted(cfg.targets))
@@ -129,10 +145,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     target_cfg = cfg.targets[args.target]
-    max_duration = (
-        args.max_duration if args.max_duration is not None else cfg.benchmark.max_duration_s
-    )
-    max_bytes = args.max_bytes if args.max_bytes is not None else cfg.benchmark.max_bytes_gb
+    bench_cfg = cfg.benchmark
+    max_duration = args.max_duration if args.max_duration is not None else bench_cfg.max_duration_s
+    max_bytes = args.max_bytes if args.max_bytes is not None else bench_cfg.max_bytes_gb
 
     if args.dry_run:
         print(f"Dry run for host={args.host} target={target_cfg.target_id}")
@@ -143,7 +158,26 @@ def main(argv: list[str] | None = None) -> int:
         print("  Stages:")
         print("    1. Stage 1 Icechunk S3 conformance gate (<=60s)")
         if not args.conformance_only:
-            print("    2. Stage 2 Tier 0/1/2 benchmarks (implemented in Phase 2)")
+            if args.skip_tier0:
+                print("    2. Tier 0: skipped (--skip-tier0)")
+            else:
+                print(
+                    f"    2. Tier 0: iperf3 ({bench_cfg.iperf3_duration_s}s x "
+                    f"{bench_cfg.iperf3_streams} streams), 20x RTT ping/TCP, "
+                    f"1x SFTP ({bench_cfg.sftp_file_mib} MiB)"
+                )
+            print(
+                f"    3. Tier 1: Docker {WARP_DOCKER_IMAGE} put/get/mixed "
+                f"({bench_cfg.warp_chunk_size} + {bench_cfg.warp_meta_size}, "
+                f"{bench_cfg.warp_duration_s}s, conc={bench_cfg.warp_concurrency})"
+            )
+            print(
+                f"    4. Tier 2: Icechunk/Zarr (inc={bench_cfg.incremental_chunks}, "
+                f"par={bench_cfg.async_parallel_chunks}, "
+                f"fork={bench_cfg.fork_merge_workers}x{bench_cfg.fork_merge_chunks}, "
+                f"meta={bench_cfg.metadata_commits}@{bench_cfg.metadata_commit_interval_s}s, "
+                f"local ML staging)"
+            )
         return 0
 
     try:
@@ -154,11 +188,62 @@ def main(argv: list[str] | None = None) -> int:
 
     started_at = _utc_now_iso()
     run_id = f"{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(3)}"
+    deadline = time.monotonic() + max_duration
     cleanup = CleanupRegistry()
     cleanup.install_handlers()
 
+    tier0: Tier0Result | None = None
+    tier1: Tier1Result | None = None
+    tier2: Tier2Result | None = None
+    stage2_error: str | None = None
+
     try:
         conformance = run_conformance(target_cfg, run_id, cleanup)
+        if conformance.passed and not args.conformance_only:
+            try:
+                if not args.skip_tier0:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        raise TimeoutError("Run exceeded --max-duration before Tier 0.")
+                    print("Running Tier 0 (network wire ceiling, RTT, SFTP baseline)...")
+                    tier0 = run_tier0(
+                        target_cfg,
+                        bench_cfg,
+                        run_id,
+                        cleanup,
+                        rate_limit_mbps=args.safe_rate_mbps,
+                        timeout_s=min(180.0, rem),
+                    )
+
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise TimeoutError("Run exceeded --max-duration before Tier 1.")
+                print(f"Running Tier 1 (raw S3 primitives via {WARP_DOCKER_IMAGE})...")
+                tier1 = run_tier1(
+                    target_cfg,
+                    bench_cfg,
+                    run_id,
+                    cleanup,
+                    cache_state_override=args.cache_state,
+                    cache_evidence_override=args.cache_evidence,
+                    timeout_s=rem,
+                )
+
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise TimeoutError("Run exceeded --max-duration before Tier 2.")
+                print("Running Tier 2 (Zarr/Icechunk & local ML batch staging)...")
+                tier2 = run_tier2(
+                    target_cfg,
+                    bench_cfg,
+                    run_id,
+                    cleanup,
+                    cache_state_override=args.cache_state,
+                    cache_evidence_override=args.cache_evidence,
+                )
+            except Exception as exc:  # noqa: BLE001
+                stage2_error = str(exc)
+                print(f"Stage 2 error: {stage2_error}", file=sys.stderr)
     finally:
         cleanup_errors = cleanup.cleanup()
         for err in cleanup_errors:
@@ -179,7 +264,13 @@ def main(argv: list[str] | None = None) -> int:
         office_rtt_note=args.office_rtt_note,
         safe_rate_mbps=args.safe_rate_mbps,
     )
-    summary = RunSummary(provenance=provenance, conformance=conformance)
+    summary = RunSummary(
+        provenance=provenance,
+        conformance=conformance,
+        tier0=tier0,
+        tier1=tier1,
+        tier2=tier2,
+    )
 
     secrets_to_scrub = _active_secrets_for_target(
         target_cfg.access_key_env, target_cfg.secret_key_env
@@ -197,18 +288,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     for err in conformance.errors:
         print(f"  error: {err}", file=sys.stderr)
+    if tier1 is not None:
+        print(
+            f"Tier 1 (chunk 8MiB): put={tier1.chunk.put.mbps:.1f} MB/s, "
+            f"get={tier1.chunk.get.mbps:.1f} MB/s, mixed={tier1.chunk.mixed.mbps:.1f} MB/s "
+            f"[cache={tier1.cache_state}]"
+        )
+    if tier2 is not None:
+        print(
+            f"Tier 2 (Icechunk): inc={tier2.incremental_write_mbps:.1f} MB/s, "
+            f"async={tier2.async_parallel_write_mbps:.1f} MB/s, "
+            f"fork_merge={tier2.fork_merge_write_mbps:.1f} MB/s, "
+            f"stage={tier2.local_stage_mbps:.1f} MB/s "
+            f"(objects={tier2.post_hoc_object_count}, cache={tier2.cache_state})"
+        )
     print(f"Wrote run summary: {written_path}")
 
     if not conformance.passed:
         return 2
-    if args.conformance_only:
-        return 0
-
-    print(
-        "Stage 2 layered benchmarks are not yet implemented (Phase 2). "
-        "Re-run with --conformance-only for Stage 1 preflight.",
-        file=sys.stderr,
-    )
+    if stage2_error is not None:
+        return 3
     return 0
 
 
