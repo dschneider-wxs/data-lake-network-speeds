@@ -1,0 +1,87 @@
+# Non-secret storage target definitions and uniform benchmark profile.
+# Credentials are loaded from local environment variables or gitignored .env.local.
+
+targets:
+  onprem-nas-seaweedfs:
+    endpoint_url: "http://10.100.0.2:8333"
+    bucket: "bench-storage"
+    region: "us-east-1"
+    force_path_style: true
+    access_key_env: "ONPREM_S3_ACCESS_KEY"
+    secret_key_env: "ONPREM_S3_SECRET_KEY"
+    gateway_name: "seaweedfs"
+    gateway_version: "4.56"
+    nas_ram_gb: null
+    iperf3_host: "10.100.0.2"
+    iperf3_port: 5201
+    sftp_host: "10.100.0.2"
+    sftp_port: 22
+    sftp_user_env: "ONPREM_SFTP_USER"
+    sftp_identity_env: "ONPREM_SFTP_IDENTITY_FILE"
+    sftp_temp_dir: null
+    crosses_office_link_hosts:
+      - altair
+      - sylvester
+      - l2
+
+  hosted-nas-seaweedfs:
+    # altair wg-s3 IP (see setup-seaweedfs-wireguard.md)
+    endpoint_url: "http://10.100.0.1:8333"
+    bucket: "bench-storage"
+    region: "us-east-1"
+    force_path_style: true
+    access_key_env: "HOSTED_S3_ACCESS_KEY"
+    secret_key_env: "HOSTED_S3_SECRET_KEY"
+    gateway_name: "seaweedfs"
+    gateway_version: "4.56"
+    nas_ram_gb: null
+    iperf3_host: "10.100.0.1"
+    iperf3_port: 5201
+    sftp_host: "10.100.0.1"
+    sftp_port: 22
+    sftp_user_env: "HOSTED_SFTP_USER"
+    sftp_identity_env: "HOSTED_SFTP_IDENTITY_FILE"
+    sftp_temp_dir: null
+    crosses_office_link_hosts:
+      - marvin
+
+  cloudflare-r2:
+    # Replace <account-id> with your Cloudflare R2 account ID before running against R2.
+    endpoint_url: "https://<account-id>.r2.cloudflarestorage.com"
+    bucket: "bench-storage"
+    region: "auto"
+    force_path_style: false
+    access_key_env: "R2_ACCESS_KEY"
+    secret_key_env: "R2_SECRET_KEY"
+    gateway_name: "cloudflare-r2"
+    gateway_version: "managed"
+    nas_ram_gb: null
+    iperf3_host: null
+    iperf3_port: 5201
+    sftp_host: null
+    sftp_port: 22
+    sftp_user_env: null
+    sftp_identity_env: null
+    sftp_temp_dir: null
+    crosses_office_link_hosts:
+      - marvin
+
+# Uniform benchmark profile across all four compute hosts (~4-6 min, ~4-8 GB per run).
+benchmark:
+  iperf3_duration_s: 15
+  iperf3_streams: 4
+  sftp_file_mib: 256
+  warp_chunk_size: "8MiB"
+  warp_meta_size: "32KiB"
+  warp_duration_s: 20
+  warp_concurrency: 16
+  zarr_async_concurrency: 128
+  icechunk_max_concurrent_requests: 256
+  incremental_chunks: 8
+  async_parallel_chunks: 64
+  fork_merge_workers: 4
+  fork_merge_chunks: 64
+  metadata_commits: 10
+  metadata_commit_interval_s: 1.2
+  max_duration_s: 600
+  max_bytes_gb: 10.0
