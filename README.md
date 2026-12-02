@@ -137,6 +137,8 @@ git push
 | **Stage 0 3-Year Total TCO** | USD | 36-month R2 storage + analytical Class A/B request fees vs. NAS hardware + hosting/power + backup + ops | Side-by-side 3-year cost comparison (fill placeholder `$0` NAS quotes in `config/costs.yaml` for a full comparison). |
 | **Stage 0 Network Transfer Feasibility** | min / hr | Wire-speed lower bounds for daily growth and monthly ML staging at each link's nominal port speed | Best-case transfer times at 100% link utilization; scale by observed T2 throughput for realistic transfer durations. |
 
+`bench-run` records Tier 1 latency confidence in run JSON (`latency_source`): `exact` when warp provides a single direct summary, and `estimated` when values are merged (for example `mixed` totals reconstructed from `by_op_type`).
+
 ## Emergency Cleanup (`SIGKILL` Recovery)
 
 If a run is killed abruptly (`SIGKILL`/OOM) before its cleanup trap runs, purge leftover objects under `bench/` manually (replace endpoint/bucket/env vars for your target):

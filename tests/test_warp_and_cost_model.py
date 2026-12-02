@@ -260,6 +260,7 @@ def test_parse_warp_json_extracts_throughput_and_latencies() -> None:
     assert put_metrics.p50_ms == pytest.approx(10.0)
     assert put_metrics.p95_ms == pytest.approx(14.5)
     assert put_metrics.p99_ms == pytest.approx(19.0)
+    assert put_metrics.latency_source == "exact"
 
     # Mixed / total falls back to dur_90_millis when dur_95_millis is absent
     total_metrics = parse_warp_json(sample_warp)
@@ -268,6 +269,7 @@ def test_parse_warp_json_extracts_throughput_and_latencies() -> None:
     assert total_metrics.p50_ms == pytest.approx(5.5)
     assert total_metrics.p95_ms == pytest.approx(8.2)
     assert total_metrics.p99_ms == pytest.approx(12.4)
+    assert total_metrics.latency_source == "exact"
 
     # Mixed workload with multi_sized_requests in total falls back to weighted by_op_type
     mixed_warp = {
@@ -311,6 +313,7 @@ def test_parse_warp_json_extracts_throughput_and_latencies() -> None:
     assert mixed_metrics.p50_ms == pytest.approx(20.0)
     assert mixed_metrics.p95_ms == pytest.approx(30.0)
     assert mixed_metrics.p99_ms == pytest.approx(40.0)
+    assert mixed_metrics.latency_source == "estimated"
 
 
 def test_report_deduplicates_latest_run_and_flags_cache_mismatch(tmp_path: Path) -> None:

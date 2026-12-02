@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from bench.models import (
     BenchmarkConfig,
     CacheState,
+    LatencySource,
     TargetConfig,
     Tier1Result,
     WarpOpMetrics,
@@ -66,29 +67,37 @@ def _extract_section_latency_samples(
 
 def _extract_latency_ms(
     section: dict[str, Any], data: dict[str, Any] | None = None
-) -> tuple[float, float, float]:
-    """Extract (p50_ms, p95_ms, p99_ms) from a warp v2 analysis section.
+) -> tuple[float, float, float, LatencySource]:
+    """Extract (p50_ms, p95_ms, p99_ms, latency_source) from a warp v2 section.
 
     Note: warp v1.8.2 aggregated JSON reports dur_median_millis, dur_90_millis, and
     dur_99_millis (without dur_95_millis). When dur_95_millis is absent, p95_ms falls
     back to dur_90_millis. For `warp mixed`, `total` uses `multi_sized_requests` without
     `single_sized_requests`, so we aggregate request-weighted durations across `by_op_type`.
+    Warp JSON does not expose raw per-request latencies in benchdata, so any merged sample
+    set (multiple clients or by-op fallback) is marked as an estimated percentile source.
     """
     samples = _extract_section_latency_samples(section)
+    used_fallback = False
     if not samples and data is not None:
         by_op = data.get("by_op_type") or {}
         if isinstance(by_op, dict):
             for op_section in by_op.values():
                 if isinstance(op_section, dict):
                     samples.extend(_extract_section_latency_samples(op_section))
+        used_fallback = bool(samples)
 
     if not samples:
-        return 0.0, 0.0, 0.0
+        return 0.0, 0.0, 0.0, "none"
     total_w = sum(w for w, _, _, _ in samples)
+    latency_source: LatencySource = (
+        "exact" if len(samples) == 1 and not used_fallback else "estimated"
+    )
     return (
         sum(w * p50 for w, p50, _, _ in samples) / total_w,
         sum(w * p95 for w, _, p95, _ in samples) / total_w,
         sum(w * p99 for w, _, _, p99 in samples) / total_w,
+        latency_source,
     )
 
 
@@ -116,13 +125,14 @@ def parse_warp_json(data: dict[str, Any], *, op_name: str | None = None) -> Warp
         mbps = float(segmented.get("median_bps") or 0.0) / 1_000_000.0
         ops_per_sec = float(segmented.get("median_ops") or 0.0)
 
-    p50_ms, p95_ms, p99_ms = _extract_latency_ms(section, data=data)
+    p50_ms, p95_ms, p99_ms, latency_source = _extract_latency_ms(section, data=data)
     return WarpOpMetrics(
         mbps=mbps,
         ops_per_sec=ops_per_sec,
         p50_ms=p50_ms,
         p95_ms=p95_ms,
         p99_ms=p99_ms,
+        latency_source=latency_source,
     )
 
 

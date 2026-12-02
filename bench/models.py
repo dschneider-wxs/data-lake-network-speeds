@@ -12,6 +12,7 @@ import yaml
 CacheState = Literal["warm", "cold", "unknown"]
 RttProbeMethod = Literal["icmp", "tcp"]
 SftpStatus = Literal["ok", "skipped"]
+LatencySource = Literal["exact", "estimated", "none"]
 
 VALID_CACHE_STATES: frozenset[str] = frozenset({"warm", "cold", "unknown"})
 
@@ -166,6 +167,7 @@ class WarpOpMetrics:
     p50_ms: float
     p95_ms: float
     p99_ms: float
+    latency_source: LatencySource = "exact"
 
 
 @dataclass(frozen=True)

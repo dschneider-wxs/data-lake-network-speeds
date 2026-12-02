@@ -162,7 +162,7 @@ Provisioning and operating SeaweedFS and the target buckets are manual operator 
 *   **Cloudflare R2:**
     *   Create a dedicated benchmark bucket with a 24–48 hour lifecycle expiration rule (including aborting incomplete multipart uploads) and a bucket-scoped R2 API token.
 *   **Compute Hosts (`marvin`, `altair`, `sylvester`, `l2`):**
-    *   Install `iperf3`, MinIO `warp`, OpenSSH `sftp`, and Python `>=3.11`, and populate gitignored `.env.local` from `.env.example`.
+    *   Install `iperf3`, MinIO `warp`, OpenSSH `sftp`, and Python `>=3.12`, and populate gitignored `.env.local` from `.env.example`.
     *   Use repo-scoped SSH deploy keys or GitHub personal access tokens (PATs) for operator-initiated manual `git push` from each host (`marvin`, `altair`, `sylvester`, `l2`).
 
 ### Stage 0: Paper Filter (Offline)
@@ -196,7 +196,7 @@ Each tier isolates a different layer of the stack so network, S3 gateway, NAS ca
     *   Tests two fixed object-size profiles using random data so NAS compression cannot inflate numbers:
         *   *Chunk profile* (8 MiB objects) representing Zarr/Icechunk data chunks.
         *   *Metadata profile* (32 KiB objects) representing Icechunk manifests and snapshots.
-    *   Parses `warp --json` stdout into compact throughput (`mbps`), `ops_per_sec`, and latency fields (`p50_ms`, `p95_ms`, `p99_ms`); writes raw `warp` output to gitignored `results/raw/`.
+    *   Parses `warp --json` stdout into compact throughput (`mbps`), `ops_per_sec`, and latency fields (`p50_ms`, `p95_ms`, `p99_ms`) plus a `latency_source` marker (`exact` or `estimated`); writes raw `warp` output to gitignored `results/raw/`.
 3.  **Tier 2 — Zarr/Icechunk & Local ML Staging (`bench/tier2_icechunk.py`):**
     *   Uses Python `icechunk>=2.0.4` and `zarr>=3.0` with `zarr.config.set({"async.concurrency": 128})` (per-array async concurrency) and explicit `icechunk.RepositoryConfig(max_concurrent_requests=...)` (per-repository HTTP cap, default 256) recorded in provenance. All synthetic arrays use random `float32` data with `compressors=None` so default Zarr codecs do not burn client CPU compressing random bytes (actual IMERG/SatWeave/weather compression ratios are sampled once offline into `config/costs.yaml`):
         *   *Incremental write:* Appends a bounded batch of 8 MiB chunks and commits an Icechunk snapshot.
@@ -354,7 +354,7 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 *   **Type / Scope**: Python packaging and tool configuration
 *   **Proposed Changes**:
     *   Declare `[build-system]` using `hatchling`.
-    *   Require Python `>=3.11` with pinned minimum runtime dependencies: `boto3>=1.36`, `icechunk>=2.0.4`, `zarr>=3.0`, `numpy>=1.26`, `pyyaml>=6.0`, `python-dotenv>=1.0`. (No `pydantic`; schemas use Python stdlib `dataclasses` + `json`.)
+    *   Require Python `>=3.12` with pinned minimum runtime dependencies: `boto3>=1.36`, `icechunk>=2.0.4`, `zarr>=3.0`, `numpy>=1.26`, `pyyaml>=6.0`, `python-dotenv>=1.0`. (No `pydantic`; schemas use Python stdlib `dataclasses` + `json`.)
     *   Declare dev dependencies (`pytest>=8.0`, `ruff>=0.8`), Ruff lint/format rules, and CLI entry points: `bench-run = bench.run:main`, `bench-report = bench.report:main`.
 
 #### 3. `.env.example` (Create)
@@ -489,7 +489,7 @@ Work is partitioned into three incremental phases so Stage 0 (paper filter) and 
 
 *   **Type / Scope**: Operator runbook and repository documentation
 *   **Proposed Changes**: Organize into focused sections:
-    *   Host tool prerequisites (`iperf3`, MinIO `warp`, OpenSSH `sftp`, Python `>=3.11`).
+    *   Host tool prerequisites (`iperf3`, MinIO `warp`, OpenSSH `sftp`, Python `>=3.12`).
     *   Manual **Operator Pre-Stage Checklist** for SeaweedFS S3 gateway deployment (version pinning, TLS/routing, dedicated bucket, least-privilege keys, NAS quota, lifecycle TTL verification, optional SFTP dir) and Cloudflare R2 setup.
     *   `.env.local` setup and operator-initiated `git commit && git push` workflow across all four hosts (`marvin`, `altair`, `sylvester`, `l2`).
     *   Running Stage 0 (`bench-report --paper-filter`), Stage 1 (`bench-run --conformance-only`), and Stage 2 maintenance-window runs with office-side `ping`/`mtr` monitoring.
