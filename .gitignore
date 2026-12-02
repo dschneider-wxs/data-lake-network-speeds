@@ -227,4 +227,4 @@ __marimo__/
 !.env.example
 results/raw/
 results/scratch/
-
+scratch.md

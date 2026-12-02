@@ -78,9 +78,9 @@ benchmark:
   zarr_async_concurrency: 128
   icechunk_max_concurrent_requests: 256
   incremental_chunks: 8
-  async_parallel_chunks: 64
-  fork_merge_workers: 4
-  fork_merge_chunks: 64
+  async_parallel_chunks: 128
+  fork_merge_workers: 8
+  fork_merge_chunks: 256
   metadata_commits: 10
   metadata_commit_interval_s: 1.2
   max_duration_s: 600

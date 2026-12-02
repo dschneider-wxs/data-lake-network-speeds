@@ -139,6 +139,16 @@ git push
 
 `bench-run` records Tier 1 latency confidence in run JSON (`latency_source`): `exact` when warp provides a single direct summary, and `estimated` when values are merged (for example `mixed` totals reconstructed from `by_op_type`).
 
+### Key Comparisons to Watch
+
+- **T0 `iperf3` (Mbps ÷ 8) vs. T1 `8MiB Put/Get` (MB/s):** Shows whether the S3 gateway (SeaweedFS/R2), NAS storage backend, or WireGuard/tunnel overhead is leaving network bandwidth on the table.
+- **T1 `8MiB Get` vs. T2 `Stage`:** Shows how much raw S3 read throughput translates into real local ML batch staging on GPU/compute hosts (`marvin`, `sylvester`), isolating client local NVMe or Zarr/Icechunk overhead.
+- **T1 `8MiB Put` vs. T2 `Async` / `Fork-Merge`:** Shows Icechunk/Zarr write overhead and whether multi-process `fork`/`merge` outperforms single-session async writes on that target.
+- **T0 `RTT p95` vs. T1 `32KiB p95` vs. T2 `Commit p95`:** Separates unavoidable WAN round-trip latency from S3 gateway and Icechunk manifest/commit overhead.
+- **T0 `SFTP` vs. T1 `8MiB Put/Get` (NAS targets):** Sanity-checks SeaweedFS S3 throughput against plain single-stream encrypted file transfer over the same network path.
+- **Cross-target reads vs. `Cache State`:** Always check `Cache State` before comparing read speeds across targets—a `warm` NAS read can reflect RAM page cache rather than uncached disk or R2.
+- **Measured `T2` throughput + `Office-Link Safe Rate` vs. Stage 0 TCO:** Weighs realistic transfer times (and office-link impact) directly against 3-year storage TCO and upfront raw NAS capacity requirements.
+
 ## Emergency Cleanup (`SIGKILL` Recovery)
 
 If a run is killed abruptly (`SIGKILL`/OOM) before its cleanup trap runs, purge leftover objects under `bench/` manually (replace endpoint/bucket/env vars for your target):
