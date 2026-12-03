@@ -20,7 +20,7 @@ r2:
 nas_onprem:
   raid_multiplier: 1.33
   min_free_headroom_fraction: 0.20
-  current_raw_tb: null
+  current_raw_tb: 44.0
   # Placeholder defaults to fill in as hardware/backup/ops quotes arrive.
   hardware_3yr_usd: 0.0
   hosting_power_monthly_usd: 0.0
