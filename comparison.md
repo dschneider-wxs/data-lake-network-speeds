@@ -12,14 +12,15 @@ We tested two candidate storage locations—**Cloudflare R2** (managed cloud sto
   - From `altair` (colocated with the hosted prototype), SeaweedFS is **3–4× faster** (`467–680 MB/s` vs. `150–168 MB/s` on R2).
 - **Dataset saves and small-file lookups are ~10× faster on SeaweedFS:** Saving an Icechunk update took **`0.03–0.16 seconds`** on Hosted SeaweedFS versus **`1.4–1.9 seconds`** on Cloudflare R2, and small metadata operations were 5–15× faster ([Table 2](#table-2-measured-transfer-speeds--response-times)).
 - **Uncapped office transfers disrupt office internet:** Full-speed `Marvin` → R2 transfers saturated the office fiber line, causing **`11–12%` dropped packets** and spikes up to `93 ms`; Hosted SeaweedFS was milder (`1.6%` packet loss, `2.1 ms` average; [Table 3](#table-3-office-internet-impact-during-transfers)).
-- **3-year cost & capacity (`20.1 TB` today + `30 GB/day` growth):**
+- **3-year cost & capacity (`20.1 TB` today + `30 GB/day` growth → `58.25 TB` usable by Year 3):**
   - **Cloudflare R2** scales automatically and costs **`$21,453`** over 3 years (`$332/mo` growing to `$859/mo`), with 99.9% of that cost coming from storage space and only `$22` from read/write API fees ([Table 4](#table-4-3-year-cloudflare-r2-cost-breakdown)).
-  - **Any self-hosted NAS** needs **`~97 TB` of raw drive space upfront** to last 3 years (`58.25 TB` usable after version history, plus drive-failure protection and 20% headroom), meaning both existing pools (`44 TB` office NAS and `15.6 TB` on `altair`) would require expansion ([Table 5](#table-5-3-year-storage-capacity--cost-comparison)).
+  - **Hosted SeaweedFS on GTHost (list pricing):** A dedicated small GTHost server (`$150/mo`) plus colocated NAS (`$75/mo per 10 TB`) costs **`$20,250`** over 3 years if we add `10 TB` blocks as we grow (`30 TB` at `$375/mo` in Month 1 → `80 TB` at `$750/mo` in Month 36, keeping 20% free headroom; **$27,000** if renting all `80 TB` upfront). Custom GTHost pricing could lower this further, though off-site backups and ongoing server maintenance are not yet included ([Table 5](#table-5-3-year-storage-capacity--cost-comparison)).
+  - **Office NAS (`onprem-nas`):** Needs **`~97 TB` raw upfront** (including drive-failure protection and 20% headroom), leaving our existing `44 TB` office NAS **`53 TB` short** ([Table 5](#table-5-3-year-storage-capacity--cost-comparison)).
 
 ### Decisions & Next Steps
 - **Set aside the office NAS (`onprem-nas`):** Testing is not warranted right now due to office internet bandwidth limits and its `53 TB` raw capacity shortfall.
 - **Enable office router QoS for whichever remote storage we choose:** Cap storage transfer bandwidth on the office router so `Marvin`'s data jobs never degrade office calls or browsing.
-- **Price a dedicated, colocated GTHost storage server (~100 TB raw):** Ask GTHost whether we can rent a separate high-capacity storage server in the same data center as our existing GTHost servers to run SeaweedFS (rather than hosting it on `altair`, which is already heavily used for multiprocessing), and compare its 3-year total cost (including backups) against R2's `$21,453`.
+- **Request custom GTHost pricing & confirm NAS terms:** Standard list pricing (`$20,250` over 3 years scaling in 10 TB steps) is already slightly below Cloudflare R2 (`$21,453`) before custom discounts. Confirm with GTHost whether colocated NAS is RAID-protected usable space, whether we can add 10 TB blocks as we grow, what custom volume pricing they can offer, and what off-site backup costs would add.
 - **Finish benchmarking `sylvester`:** Run the same tests from `sylvester` (Bluehost GPU) during a scheduled network window to complete the matrix.
 
 ---
@@ -42,10 +43,15 @@ We tested two candidate storage locations—**Cloudflare R2** (managed cloud sto
 ### 2. Hosted Storage Server with SeaweedFS (GTHost)
 
 - **Strengths:** Passed all data-safety checks ([Table 1](#table-1-data-safety--compatibility-checks)). Dataset saves are **~10× faster** than R2 (`0.03–0.16 seconds` vs. `1.4–1.9 seconds`), and small metadata operations are 5–15× faster ([Table 2](#table-2-measured-transfer-speeds--response-times)). Because the storage sits at GTHost, `altair` gets **3–4× higher throughput** (`467–680 MB/s`) than it gets from R2.
+- **Pricing & Capacity (Starting List Quote):**
+  - GTHost offers a dedicated small server for **`$150/month`** plus colocated NAS storage at **`$75/month per 10 TB`** (`$7.50/TB-month`—half of R2's `$15/TB-month` storage rate, billed in 10 TB steps). Custom pricing may improve this further.
+  - Assuming GTHost's colocated NAS is provider-protected usable space and we keep 20% free headroom (`72.8 TB` needed by Month 36 → `80 TB` in 10 TB blocks):
+    - **Scaling in 10 TB blocks as we grow:** Starts at `30 TB` (`$150 + $225 = $375/mo` in Month 1) and grows to `80 TB` (`$150 + $600 = $750/mo` by Month 36) → **`$20,250`** over 3 years (`$5,400` server + `$14,850` NAS), which is **`$1,203` less than Cloudflare R2** (`$21,453`) before any custom discount ([Table 5](#table-5-3-year-storage-capacity--cost-comparison)).
+    - **If rented upfront from Month 1 (`80 TB` fixed):** `$750/mo` → **`$27,000`** over 3 years (`$32,400` if we also had to pay for our own RAID overhead at `100 TB`).
+  - **What is not yet in that `$20,250` figure:** Off-site backups and our team's time to maintain SeaweedFS and the dedicated server.
 - **Trade-offs & Open Investigation:**
-  - **Capacity upgrade required:** `altair`'s current attached drives (`15.6 TB` raw) are too small even for today's `20.1 TB` dataset. Supporting 3 years of growth at `30 GB/day` (`58.25 TB` usable with snapshot history) requires **`96.83 TB` of raw drive space upfront** after accounting for drive-failure protection (RAID) and keeping 20% free space ([Table 5](#table-5-3-year-storage-capacity--cost-comparison)).
-  - **Do not host production storage on `altair` itself:** Beyond its drive-size limit, we routinely saturate `altair` with heavy multiprocessing compute jobs. Adding SeaweedFS request processing, disk I/O, and chunk decompression on top of `altair` is an unnecessary burden that would contend for CPU/memory and negatively affect other workloads.
-  - **Next step with GTHost:** Check whether GTHost offers a **dedicated ~100 TB storage server colocated with our existing GTHost servers** so we can host SeaweedFS on the same local/low-latency network without competing with `altair`'s compute jobs, and gather 3-year pricing (server rental, off-site backups, and maintenance effort) to compare directly against R2's `$21,453` 3-year cost.
+  - **Do not host production storage on `altair` itself:** `altair`'s current attached drives (`15.6 TB` raw) are too small even for today's `20.1 TB` dataset, and we routinely saturate `altair` with heavy multiprocessing compute jobs. Adding SeaweedFS request processing, disk I/O, and chunk decompression on top of `altair` is an unnecessary burden that would contend for CPU/memory and negatively affect other workloads.
+  - **Next step with GTHost:** Ask GTHost for custom pricing on a dedicated small server + colocated NAS in the same data center as `altair`/`l2dev`, confirm whether 10 TB blocks can be added incrementally and already include drive-failure protection (RAID), and estimate off-site backup costs to compare total 3-year cost directly against R2's `$21,453`.
   - **Note on local read speed:** In the prototype test, `altair`'s extremely fast raw read speed (`7,793 MB/s`) came from server memory (RAM cache) rather than disk because reads immediately followed writes. Real cold-disk reads will be slower, though still well above WAN speeds.
 
 ### 3. Office NAS with SeaweedFS (On-Premises — Deferred)
@@ -135,13 +141,14 @@ Assumes `20.1 TB` starting data, `30 GB/day` growth, `10%` snapshot history over
 
 ### Table 5: 3-Year Storage Capacity & Cost Comparison
 
-Dataset growth projection: `20.10 TB` baseline + `32.85 TB` over 3 years (`30 GB/day`) = `52.95 TB` base, or **`58.25 TB` usable** with `10%` Icechunk version history. Self-hosted storage requires **`96.83 TB` raw drive space upfront** (including `1.33×` drive-failure protection and `20%` free-space headroom).
+Dataset growth projection: `20.10 TB` baseline + `32.85 TB` over 3 years (`30 GB/day`) = `52.95 TB` base, or **`58.25 TB` usable** with `10%` Icechunk version history. With `20%` free-space headroom, that requires **`72.81 TB`** of provider-protected NAS space (rounding to `80 TB` in `10 TB` blocks) or **`96.83 TB` raw** if managing `1.33×` drive-failure protection ourselves.
 
-| Storage Option | Upfront Raw Space Needed | Current Capacity Status | 3-Year Storage / Hardware | 3-Year Recurring / Ops / Requests | 3-Year Total Cost | Notes |
+| Storage Option | 3-Year Space Needed | Current Capacity Status | 3-Year Storage / Hardware | 3-Year Server / Ops / Requests | 3-Year Total Cost | Notes |
 | :--- | ---: | :--- | ---: | ---: | ---: | :--- |
-| Cloudflare R2 | N/A (managed) | Grows automatically | $21,431.33 | $21.78 | **$21,453.11** | No hardware to manage; 1 write/sec per-key limit |
-| Hosted SeaweedFS (GTHost) | 96.83 TB | **Upgrade required:** `15.6 TB` current (`81.23 TB` short) | TBD | TBD | **TBD** | Need GTHost quote for ~100 TB colocated storage + backups |
-| Office NAS (SeaweedFS) | 96.83 TB | **Upgrade required:** `44.0 TB` current (`52.83 TB` short) | TBD | TBD | **TBD** | Deferred due to office-link restrictions |
+| Cloudflare R2 | 58.25 TB usable | Grows automatically | $21,431.33 | $21.78 | **$21,453.11** | `$332/mo` → `$859/mo`; no hardware to manage; 1 write/sec per-key limit |
+| Hosted SeaweedFS (GTHost — scaling 10 TB blocks) | 72.81 TB usable (`80 TB` billed) | Dedicated server + colocated NAS (replaces `altair`'s `15.6 TB`) | $14,850.00 | $5,400.00 | **$20,250.00** | `$375/mo` (30 TB) → `$750/mo` (80 TB); list price before custom discount; excludes off-site backups & ops |
+| Hosted SeaweedFS (GTHost — 80 TB fixed upfront) | 72.81 TB usable (`80 TB` billed) | Same as above, rented upfront from Month 1 | $21,600.00 | $5,400.00 | **$27,000.00** | `$750/mo` flat (`$32,400` if `100 TB` raw needed); excludes off-site backups & ops |
+| Office NAS (SeaweedFS) | 96.83 TB raw | **Upgrade required:** `44.0 TB` current (`52.83 TB` short) | TBD | TBD | **TBD** | Deferred due to office-link restrictions |
 
 *Context (excluded from storage cost above): existing compute servers cost `$350/mo` (`altair`, includes current `15.6 TB` drives), `$200/mo` (`l2dev`), and TBD (`sylvester`).*
 

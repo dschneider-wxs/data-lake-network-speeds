@@ -188,6 +188,39 @@ def test_cost_model_nas_tco_and_sufficient_capacity() -> None:
     assert report.nas_onprem.has_placeholder_costs is False
 
 
+def test_cost_model_nas_stepped_block_rental_scaling(tmp_path: Path) -> None:
+    yaml_text = REPO_SAMPLE_COSTS_YAML.replace("daily_growth_gb: 10.0", "daily_growth_gb: 30.0")
+    yaml_text = yaml_text.replace(
+        "nas_hosted:\n  raid_multiplier: 1.33",
+        "nas_hosted:\n  raid_multiplier: 1.0",
+    ).replace(
+        "  hosting_power_monthly_usd: 0.0\n"
+        "  backup_monthly_usd: 0.0\n"
+        "  ops_monthly_usd: 0.0\n\n"
+        "network_caps:",
+        "  hosting_power_monthly_usd: 150.0\n"
+        "  storage_block_tb: 10.0\n"
+        "  storage_block_monthly_usd: 75.0\n"
+        "  scale_blocks_with_growth: true\n"
+        "  backup_monthly_usd: 0.0\n"
+        "  ops_monthly_usd: 0.0\n\n"
+        "network_caps:",
+    )
+    cfg_path = tmp_path / "costs.yaml"
+    cfg_path.write_text(yaml_text, encoding="utf-8")
+
+    report = evaluate_paper_filter(load_costs_config(cfg_path))
+    # Year-3 usable (+10% snapshots) = 58.245 TB; with 20% headroom = 72.80625 TB
+    assert report.nas_hosted.required_raw_tb == pytest.approx(72.80625)
+    # Month 1: 30 TB (3 blocks -> $150 + $225 = $375/mo); Month 36: 80 TB ($150 + $600 = $750/mo)
+    assert report.nas_hosted.month0_monthly_usd == pytest.approx(375.0)
+    assert report.nas_hosted.final_month_monthly_usd == pytest.approx(750.0)
+    assert report.nas_hosted.hosting_power_total_usd == pytest.approx(5400.0)
+    assert report.nas_hosted.storage_rental_total_usd == pytest.approx(14850.0)
+    assert report.nas_hosted.total_tco_usd == pytest.approx(20250.0)
+    assert report.nas_hosted.has_placeholder_costs is False
+
+
 def test_cost_model_paper_filter_cli_and_markdown(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

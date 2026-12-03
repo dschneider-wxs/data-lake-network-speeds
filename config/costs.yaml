@@ -28,14 +28,20 @@ nas_onprem:
   ops_monthly_usd: 0.0
 
 nas_hosted:
-  raid_multiplier: 1.33
+  # GTHost colocated NAS is rented in usable 10 TB blocks (RAID handled by provider),
+  # paired with a dedicated small GTHost server ($150/mo) hosting SeaweedFS.
+  # List pricing: $150/mo server + $75/mo per 10 TB colocated NAS (custom pricing may improve this).
+  raid_multiplier: 1.0
   min_free_headroom_fraction: 0.20
   # Current altair attached NAS (2 x 7.8 TB raw, included in altair's $350/mo);
-  # insufficient for 20.1 TB baseline + 3-year growth without a drive upgrade or custom build.
+  # insufficient for 20.1 TB baseline + 3-year growth and altair is heavily used for compute.
   current_raw_tb: 15.6
-  # Placeholder defaults to fill in as GTHost custom-build / drive-upgrade quotes arrive.
   hardware_3yr_usd: 0.0
-  hosting_power_monthly_usd: 0.0
+  hosting_power_monthly_usd: 150.0
+  storage_block_tb: 10.0
+  storage_block_monthly_usd: 75.0
+  scale_blocks_with_growth: true
+  # Off-site backup and ops overhead still TBD.
   backup_monthly_usd: 0.0
   ops_monthly_usd: 0.0
 

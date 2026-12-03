@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,9 @@ class NasConfig:
     hosting_power_monthly_usd: float
     backup_monthly_usd: float
     ops_monthly_usd: float
+    storage_block_tb: float | None = None
+    storage_block_monthly_usd: float | None = None
+    scale_blocks_with_growth: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,11 +98,14 @@ class NasAnalysis:
     capacity_shortfall_tb: float | None
     requires_upgrade: bool | None
     hardware_usd: float
+    storage_rental_total_usd: float
     hosting_power_total_usd: float
     backup_total_usd: float
     ops_total_usd: float
     total_tco_usd: float
     has_placeholder_costs: bool
+    month0_monthly_usd: float | None = None
+    final_month_monthly_usd: float | None = None
 
 
 @dataclass(frozen=True)
@@ -151,10 +158,16 @@ def _validate_config(cfg: CostsConfig) -> None:
             raise ValueError(f"{nas.name}.raid_multiplier must be >= 1.0.")
         if not (0.0 <= nas.min_free_headroom_fraction < 1.0):
             raise ValueError(f"{nas.name}.min_free_headroom_fraction must be in [0, 1).")
+        if nas.storage_block_tb is not None and nas.storage_block_tb <= 0:
+            raise ValueError(f"{nas.name}.storage_block_tb must be positive.")
+        if nas.storage_block_monthly_usd is not None and nas.storage_block_monthly_usd < 0:
+            raise ValueError(f"{nas.name}.storage_block_monthly_usd must be non-negative.")
 
 
 def _parse_nas(name: str, raw: dict[str, Any]) -> NasConfig:
     current = raw.get("current_raw_tb")
+    block_tb = raw.get("storage_block_tb")
+    block_usd = raw.get("storage_block_monthly_usd")
     return NasConfig(
         name=name,
         raid_multiplier=float(raw["raid_multiplier"]),
@@ -164,6 +177,9 @@ def _parse_nas(name: str, raw: dict[str, Any]) -> NasConfig:
         hosting_power_monthly_usd=float(raw["hosting_power_monthly_usd"]),
         backup_monthly_usd=float(raw["backup_monthly_usd"]),
         ops_monthly_usd=float(raw["ops_monthly_usd"]),
+        storage_block_tb=None if block_tb is None else float(block_tb),
+        storage_block_monthly_usd=None if block_usd is None else float(block_usd),
+        scale_blocks_with_growth=bool(raw.get("scale_blocks_with_growth", False)),
     )
 
 
@@ -226,7 +242,7 @@ def load_costs_config(path: str | Path) -> CostsConfig:
     return cfg
 
 
-def _analyze_nas(nas: NasConfig, capacity: CapacityProjection) -> NasAnalysis:
+def _analyze_nas(nas: NasConfig, ds: DatasetConfig, capacity: CapacityProjection) -> NasAnalysis:
     required_raw_tb = (
         capacity.usable_end_with_snapshots_tb
         * nas.raid_multiplier
@@ -243,7 +259,39 @@ def _analyze_nas(nas: NasConfig, capacity: CapacityProjection) -> NasAnalysis:
     hosting_power_total = months * nas.hosting_power_monthly_usd
     backup_total = months * nas.backup_monthly_usd
     ops_total = months * nas.ops_monthly_usd
-    total_tco = nas.hardware_3yr_usd + hosting_power_total + backup_total + ops_total
+
+    fixed_monthly = nas.hosting_power_monthly_usd + nas.backup_monthly_usd + nas.ops_monthly_usd
+    storage_rental_total = 0.0
+    month0_monthly: float | None = None
+    final_month_monthly: float | None = None
+
+    if nas.storage_block_tb is not None and nas.storage_block_monthly_usd is not None:
+        if nas.scale_blocks_with_growth:
+            baseline_gb = ds.baseline_tb * GB_PER_TB
+            snapshot_factor = 1.0 + ds.snapshot_retention_overhead_pct / 100.0
+            monthly_rentals = []
+            for m in range(months):
+                usable_tb = (
+                    (baseline_gb + m * DAYS_PER_MONTH * ds.daily_growth_gb)
+                    * snapshot_factor
+                    / GB_PER_TB
+                )
+                needed_tb = usable_tb * nas.raid_multiplier / (1.0 - nas.min_free_headroom_fraction)
+                blocks = math.ceil(needed_tb / nas.storage_block_tb)
+                monthly_rentals.append(blocks * nas.storage_block_monthly_usd)
+            storage_rental_total = sum(monthly_rentals)
+            month0_monthly = fixed_monthly + monthly_rentals[0]
+            final_month_monthly = fixed_monthly + monthly_rentals[-1]
+        else:
+            blocks = math.ceil(required_raw_tb / nas.storage_block_tb)
+            monthly_rental = blocks * nas.storage_block_monthly_usd
+            storage_rental_total = months * monthly_rental
+            month0_monthly = fixed_monthly + monthly_rental
+            final_month_monthly = month0_monthly
+
+    total_tco = (
+        nas.hardware_3yr_usd + storage_rental_total + hosting_power_total + backup_total + ops_total
+    )
     has_placeholder = total_tco == 0.0
 
     return NasAnalysis(
@@ -253,11 +301,14 @@ def _analyze_nas(nas: NasConfig, capacity: CapacityProjection) -> NasAnalysis:
         capacity_shortfall_tb=shortfall_tb,
         requires_upgrade=requires_upgrade,
         hardware_usd=nas.hardware_3yr_usd,
+        storage_rental_total_usd=storage_rental_total,
         hosting_power_total_usd=hosting_power_total,
         backup_total_usd=backup_total,
         ops_total_usd=ops_total,
         total_tco_usd=total_tco,
         has_placeholder_costs=has_placeholder,
+        month0_monthly_usd=month0_monthly,
+        final_month_monthly_usd=final_month_monthly,
     )
 
 
@@ -343,8 +394,8 @@ def evaluate_paper_filter(cfg: CostsConfig) -> PaperFilterReport:
     )
 
     r2 = _analyze_r2(ds, cfg.r2, capacity)
-    nas_onprem = _analyze_nas(cfg.nas_onprem, capacity)
-    nas_hosted = _analyze_nas(cfg.nas_hosted, capacity)
+    nas_onprem = _analyze_nas(cfg.nas_onprem, ds, capacity)
+    nas_hosted = _analyze_nas(cfg.nas_hosted, ds, capacity)
 
     net = cfg.network_caps
     estimates = [
@@ -380,16 +431,22 @@ def _fmt_nas_capacity_status(nas: NasAnalysis) -> str:
 
 
 def _fmt_nas_row(target_id: str, nas: NasAnalysis) -> str:
+    storage_or_hw = nas.hardware_usd + nas.storage_rental_total_usd
     recurring = nas.hosting_power_total_usd + nas.backup_total_usd + nas.ops_total_usd
-    note = (
-        "Placeholder $0 quotes — fill config/costs.yaml"
-        if nas.has_placeholder_costs
-        else "Includes hosting/power, backup, ops"
-    )
+    if nas.has_placeholder_costs:
+        note = "Placeholder $0 quotes — fill config/costs.yaml"
+    elif nas.month0_monthly_usd is not None and nas.final_month_monthly_usd is not None:
+        note = (
+            f"Month 1: {_fmt_usd(nas.month0_monthly_usd)}/mo, "
+            f"Final month: {_fmt_usd(nas.final_month_monthly_usd)}/mo "
+            f"(server + stepped NAS blocks; excludes off-site backup/ops if $0)"
+        )
+    else:
+        note = "Includes hosting/power, backup, ops"
     return (
         f"| `{target_id}` | {nas.required_raw_tb:.2f} TB | "
         f"{_fmt_nas_capacity_status(nas)} | "
-        f"{_fmt_usd(nas.hardware_usd)} | "
+        f"{_fmt_usd(storage_or_hw)} | "
         f"{_fmt_usd(recurring)} | "
         f"{_fmt_usd(nas.total_tco_usd)} | "
         f"{note} |"
