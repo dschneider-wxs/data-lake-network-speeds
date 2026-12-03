@@ -24,6 +24,7 @@ We tested two candidate storage locations—**Cloudflare R2** (managed cloud sto
 - **Set aside the office NAS (`onprem-nas`):** Testing is not warranted right now due to office internet bandwidth limits and its `53 TB` raw capacity shortfall.
 - **Enable office router QoS for whichever remote storage we choose:** Cap storage transfer bandwidth on the office router so `Marvin`'s data jobs never degrade office calls or browsing.
 - **Plan around `sylvester`'s `100 Mbps` network ceiling:** All four compute servers are now benchmarked. Because `sylvester` is capped at `~11 MB/s` on both storage options, downloading a `2 TB` training set takes **`~2–3 days`** (compared to `5–8 hours` on `Marvin`); if heavy dataset staging on `sylvester` is important, check whether Bluehost offers a faster port tier.
+- **Investigate hybrid caching system:** Mixing cloud storage and onprem/hosted will still have some friction and this hybrid caching system might be worth investigating https://github.com/aws-samples/sample-s3-hybrid-cache
 
 ---
 
