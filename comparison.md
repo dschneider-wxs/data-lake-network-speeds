@@ -1,16 +1,17 @@
 # Data Lake Storage Comparison & Decision Summary
 
-We tested two candidate storage locations—**Cloudflare R2** (managed cloud storage) and a **Hosted Storage Server running SeaweedFS** (currently prototyped on `altair` at GTHost)—from three of our four compute servers (`Marvin`, `altair`, and `l2dev`). Both options passed every data-safety and compatibility check required by our Icechunk/Zarr data lake ([Table 1](#table-1-data-safety--compatibility-checks)).
+We tested two candidate storage locations—**Cloudflare R2** (managed cloud storage) and a **Hosted Storage Server running SeaweedFS** (currently prototyped on `altair` at GTHost)—from **all four** of our compute servers (`Marvin`, `altair`, `l2dev`, and `sylvester`). Both options passed every data-safety and compatibility check required by our Icechunk/Zarr data lake ([Table 1](#table-1-data-safety--compatibility-checks)).
 
 ## Executive Summary
 
 ### Distilled Test Results
-- **Both candidates are safe for our data lake:** Both **Cloudflare R2** and **Hosted SeaweedFS (GTHost)** passed all 5 data-safety and simultaneous-update checks across `Marvin`, `altair`, and `l2dev` ([Table 1](#table-1-data-safety--compatibility-checks)).
+- **Both candidates are safe for our data lake:** Both **Cloudflare R2** and **Hosted SeaweedFS (GTHost)** passed all 5 data-safety and simultaneous-update checks across all four servers (`Marvin`, `altair`, `l2dev`, and `sylvester`; [Table 1](#table-1-data-safety--compatibility-checks)).
 - **Bulk transfer speeds are close over the internet, with a big local win at GTHost:**
   - From the office (`Marvin`), upload speeds are nearly tied (`90–93 MB/s` to GTHost vs. `94–102 MB/s` to R2), while training-data downloads were faster from R2 (`110 MB/s` vs. `67 MB/s`; [Table 2](#table-2-measured-transfer-speeds--response-times)).
   - From `l2dev`, both options saturate its `500 Mbps` port at `~51–55 MB/s`.
+  - From `sylvester`, both options hit its `~100 Mbps` network port ceiling at **`~11 MB/s`** (`11.1 MB/s` download to disk from Hosted SeaweedFS vs. `7.9 MB/s` from R2) — meaning `sylvester`'s own network connection is the bottleneck regardless of storage choice.
   - From `altair` (colocated with the hosted prototype), SeaweedFS is **3–4× faster** (`467–680 MB/s` vs. `150–168 MB/s` on R2).
-- **Dataset saves and small-file lookups are ~10× faster on SeaweedFS:** Saving an Icechunk update took **`0.03–0.16 seconds`** on Hosted SeaweedFS versus **`1.4–1.9 seconds`** on Cloudflare R2, and small metadata operations were 5–15× faster ([Table 2](#table-2-measured-transfer-speeds--response-times)).
+- **Dataset saves and small-file lookups are ~10× faster on SeaweedFS:** Saving an Icechunk update took **`0.03–0.16 seconds`** on Hosted SeaweedFS versus **`1.4–1.9 seconds`** on Cloudflare R2 across all four hosts, and small metadata operations were 3–15× faster ([Table 2](#table-2-measured-transfer-speeds--response-times)).
 - **Uncapped office transfers disrupt office internet:** Full-speed `Marvin` → R2 transfers saturated the office fiber line, causing **`11–12%` dropped packets** and spikes up to `93 ms`; Hosted SeaweedFS was milder (`1.6%` packet loss, `2.1 ms` average; [Table 3](#table-3-office-internet-impact-during-transfers)).
 - **3-year cost & capacity (`20.1 TB` today + `30 GB/day` growth → `58.25 TB` usable by Year 3):**
   - **Cloudflare R2** scales automatically and costs **`$21,453`** over 3 years (`$332/mo` growing to `$859/mo`), with 99.9% of that cost coming from storage space and only `$22` from read/write API fees ([Table 4](#table-4-3-year-cloudflare-r2-cost-breakdown)).
@@ -21,7 +22,7 @@ We tested two candidate storage locations—**Cloudflare R2** (managed cloud sto
 - **Set aside the office NAS (`onprem-nas`):** Testing is not warranted right now due to office internet bandwidth limits and its `53 TB` raw capacity shortfall.
 - **Enable office router QoS for whichever remote storage we choose:** Cap storage transfer bandwidth on the office router so `Marvin`'s data jobs never degrade office calls or browsing.
 - **Request custom GTHost pricing & confirm NAS terms:** Standard list pricing (`$20,250` over 3 years scaling in 10 TB steps) is already slightly below Cloudflare R2 (`$21,453`) before custom discounts. Confirm with GTHost whether colocated NAS is RAID-protected usable space, whether we can add 10 TB blocks as we grow, what custom volume pricing they can offer, and what off-site backup costs would add.
-- **Finish benchmarking `sylvester`:** Run the same tests from `sylvester` (Bluehost GPU) during a scheduled network window to complete the matrix.
+- **Plan around `sylvester`'s `100 Mbps` network ceiling:** All four compute servers are now benchmarked. Because `sylvester` is capped at `~11 MB/s` on both storage options, downloading a `2 TB` training set takes **`~2–3 days`** (compared to `5–8 hours` on `Marvin`); if heavy dataset staging on `sylvester` is important, check whether Bluehost offers a faster port tier.
 
 ---
 
@@ -82,10 +83,11 @@ We tested two candidate storage locations—**Cloudflare R2** (managed cloud sto
 - **Bulk speed:** Virtually identical on both targets (`53–55 MB/s` on Hosted SeaweedFS vs. `50–52 MB/s` on Cloudflare R2; [Table 2](#table-2-measured-transfer-speeds--response-times)). Both options already saturate ~85% of `l2dev`'s `500 Mbps` (`62.5 MB/s`) network port.
 - **Responsiveness:** Small metadata reads are ~7× faster on Hosted SeaweedFS (`25 ms` vs. `179 ms` on R2), which directly helps public-facing testbed apps doing frequent small lookups; dataset saves are also much faster (`0.16 s` vs. `1.93 s` on R2) ([Table 2](#table-2-measured-transfer-speeds--response-times)).
 
-### `sylvester` (Bluehost GPU Server — Pending)
+### `sylvester` (Bluehost GPU Server — ~100 Mbps Port)
 
-- **Status:** Not yet tested; waiting for a scheduled network maintenance window.
-- **Why it matters:** `sylvester` is our hosted GPU server. Testing it against both Hosted SeaweedFS (at GTHost) and Cloudflare R2 will tell us its actual network speed and how long it takes to download training batches from each option ([Table 6](#table-6-network-transfer-time-estimates-best-case-wire-speed)).
+- **Network ceiling is the bottleneck:** `sylvester` measured **`88–90 Mbps`** on the network speed test and **`~10.9–11.7 MB/s`** on raw bulk transfers to **both** Hosted SeaweedFS and Cloudflare R2—confirming a **`100 Mbps` (`12.5 MB/s`) port limit** on `sylvester` ([Table 2](#table-2-measured-transfer-speeds--response-times)).
+- **Writes & training-data downloads:** Icechunk writes are tied at **`~10.9–11.4 MB/s`** on both targets. Downloading training data to disk was slightly faster from Hosted SeaweedFS (**`11.1 MB/s`**, filling the port) than from Cloudflare R2 (**`7.9 MB/s`**). At these speeds, downloading a `2 TB` monthly training batch takes roughly **`50–70 hours` (2–3 days)** ([Table 6](#table-6-network-transfer-time-estimates-best-case-wire-speed)).
+- **Responsiveness:** Dataset saves are ~11× faster on Hosted SeaweedFS (`0.13 s` vs. `1.43 s` on R2), and small metadata reads/writes are 2.5–6× faster (`55 / 63 ms` vs. `354 / 164 ms` on R2).
 
 ---
 
@@ -97,8 +99,8 @@ Every candidate storage system must safely handle simultaneous updates without o
 
 | Storage Option | Software / Service | Status | Latest Tested From | Details |
 | :--- | :--- | :--- | :--- | :--- |
-| Hosted Storage (`hosted-nas-seaweedfs`) | SeaweedFS 4.56 | **PASS** | `Marvin` | All 5 safety checks passed |
-| Cloudflare R2 (`cloudflare-r2`) | Cloudflare R2 (managed) | **PASS** | `Marvin` | All 5 safety checks passed |
+| Hosted Storage (`hosted-nas-seaweedfs`) | SeaweedFS 4.56 | **PASS** | `sylvester` | All 5 safety checks passed (all 4 hosts) |
+| Cloudflare R2 (`cloudflare-r2`) | Cloudflare R2 (managed) | **PASS** | `sylvester` | All 5 safety checks passed (all 4 hosts) |
 | Office NAS (`onprem-nas-seaweedfs`) | SeaweedFS 4.56 | Deferred | N/A | Testing not warranted (office-link & capacity limits) |
 
 ### Table 2: Measured Transfer Speeds & Response Times
@@ -113,8 +115,8 @@ Latest completed benchmark run for each compute server and storage option. Highe
 | `altair` | Cloudflare R2 | N/A | 1.0 / 1.1 | 237.9 / 229.2 | 403.7 / 143.2 | 150.1 / 167.7 / 163.2 | 1501.9 | Warm |
 | `l2dev` | Hosted SeaweedFS | 450.8 / 333.7 | 21.4 / 21.5 | 56.8 / 57.3 | 28.5 / 24.8 | 53.8 / 54.5 / 53.0 | 162.3 | Warm |
 | `l2dev` | Cloudflare R2 | N/A | 1.3 / 1.4 | 59.6 / 59.5 | 469.0 / 178.6 | 50.1 / 51.9 / 50.7 | 1931.0 | Warm |
-| `sylvester` | Hosted SeaweedFS | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
-| `sylvester` | Cloudflare R2 | Pending | Pending | Pending | Pending | Pending | Pending | Pending |
+| `sylvester` | Hosted SeaweedFS | 87.9 / 89.7 | 14.9 / 15.1 | 10.9 / 11.5 | 55.2 / 63.1 | 10.9 / 10.9 / 11.1 | 125.2 | Warm |
+| `sylvester` | Cloudflare R2 | N/A | 1.2 / 1.4 | 11.7 / 11.4 | 353.6 / 163.5 | 11.3 / 11.4 / 7.9 | 1428.6 | Warm |
 
 *Notes: Network speed tests (`iperf3`) are only possible against servers we control (not managed Cloudflare R2). "Warm" cache state means reads ran immediately after writes in the same test, so `altair`'s `7,793 MB/s` local read reflects server memory cache rather than disk.*
 
@@ -162,6 +164,6 @@ Minimum theoretical transfer times at 100% of each server's network speed (real-
 | Office Download (remote → `Marvin`) | 900 | 4.4 min | 4.9 hr |
 | `altair` (GTHost) | 2,000 | 2.0 min | 2.2 hr |
 | `l2dev` (GTHost) | 500 | 8.0 min | 8.9 hr |
-| `sylvester` (Bluehost) | TBD | TBD | TBD |
+| `sylvester` (Bluehost — observed port cap) | 100 | 40.0 min | 44.4 hr |
 
 

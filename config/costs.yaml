@@ -53,7 +53,8 @@ network_caps:
   host_ports_mbps:
     altair: 2000
     l2: 500
-    sylvester: null
+    # Measured ~90 Mbps over iperf3 / ~11.5 MB/s over S3 (100 Mbps port limit)
+    sylvester: 100
 
 # Context only; excluded from incremental storage TCO.
 existing_compute_reference:
